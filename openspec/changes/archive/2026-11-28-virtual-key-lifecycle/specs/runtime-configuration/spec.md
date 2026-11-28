@@ -1,0 +1,60 @@
+# runtime-configuration Specification
+
+## MODIFIED Requirements
+
+### Requirement: Environment configuration contract
+The service SHALL derive its startup configuration from `HOST`, `PORT`, `SHUTDOWN_GRACE_MS`, `REQUEST_TIMEOUT_MS`, optional `TENANT_KEYS_FILE`, and `TENANT_KEYS`, using documented defaults when an optional variable is absent. At least one valid registry source (`TENANT_KEYS_FILE` pointing to an existing valid registry file, or `TENANT_KEYS` containing a valid JSON registry) MUST be provided at startup.
+
+#### Scenario: Variables are absent
+- **WHEN** the process starts without `HOST`, `PORT`, `SHUTDOWN_GRACE_MS`, `REQUEST_TIMEOUT_MS`, or `TENANT_KEYS_FILE` and supplies a valid `TENANT_KEYS` registry
+- **THEN** it uses `0.0.0.0`, `3000`, `10000` milliseconds, and `30000` milliseconds respectively, with no persistent registry file path
+
+#### Scenario: Valid variables are provided
+- **WHEN** the process starts with valid values for all supported variables, including `TENANT_KEYS_FILE`
+- **THEN** the resulting configuration contains those values without implicit coercion beyond parsing numeric strings and trimming `HOST` and `TENANT_KEYS_FILE`
+
+#### Scenario: Tenant registry is absent
+- **WHEN** neither an existing valid `TENANT_KEYS_FILE` nor a valid `TENANT_KEYS` JSON document is provided
+- **THEN** startup fails before an HTTP listener is opened
+
+### Requirement: Startup configuration validation
+The service SHALL validate the complete startup configuration before opening an HTTP listener. `HOST` MUST be non-empty, `PORT` MUST be an integer from 1 through 65535, `SHUTDOWN_GRACE_MS` MUST be a positive integer no greater than 60000, `REQUEST_TIMEOUT_MS` MUST be an integer from 1 through 300000, `TENANT_KEYS_FILE` (when present) MUST be a non-empty string after whitespace trimming without NUL bytes, and the active tenant registry source (`TENANT_KEYS_FILE` or `TENANT_KEYS`) MUST satisfy the tenant and key registry contract.
+
+#### Scenario: Invalid port
+- **WHEN** `PORT` is non-numeric, fractional, zero, negative, or greater than 65535
+- **THEN** startup fails before an HTTP listener is opened
+
+#### Scenario: Invalid shutdown grace period
+- **WHEN** `SHUTDOWN_GRACE_MS` is non-numeric, fractional, zero, negative, or greater than 60000
+- **THEN** startup fails before an HTTP listener is opened
+
+#### Scenario: Invalid request timeout
+- **WHEN** `REQUEST_TIMEOUT_MS` is non-numeric, fractional, zero, negative, or greater than 300000
+- **THEN** startup fails before an HTTP listener is opened
+
+#### Scenario: Empty host
+- **WHEN** `HOST` is present but empty or whitespace-only
+- **THEN** startup fails before an HTTP listener is opened
+
+#### Scenario: Empty or invalid tenant keys file path
+- **WHEN** `TENANT_KEYS_FILE` is present but empty, whitespace-only, or contains a NUL byte
+- **THEN** startup fails before an HTTP listener is opened
+
+#### Scenario: Invalid tenant registry
+- **WHEN** the active tenant registry source (`TENANT_KEYS_FILE` or `TENANT_KEYS`) contains an invalid, duplicate, or missing tenant, role, or key fact, or `TENANT_KEYS_FILE` cannot be read or bootstrapped
+- **THEN** startup fails before an HTTP listener is opened
+
+#### Scenario: Runtime variables fail first
+- **WHEN** runtime variables (`HOST`, `PORT`, `SHUTDOWN_GRACE_MS`, `REQUEST_TIMEOUT_MS`, `TENANT_KEYS_FILE`) and the tenant registry are both invalid
+- **THEN** startup reports the invalid runtime variables and opens no listener, and the tenant registry is validated on the next start after those variables are corrected
+
+### Requirement: Safe configuration diagnostics
+Configuration failure diagnostics SHALL identify each invalid variable without including the full environment, file paths, registry contents, hashes, tenant names, or unrelated variable values.
+
+#### Scenario: Configuration is rejected
+- **WHEN** one or more supported environment variables are invalid
+- **THEN** the diagnostic identifies the invalid variable names and does not dump the process environment or configured file path
+
+#### Scenario: Registry is rejected
+- **WHEN** `TENANT_KEYS` or `TENANT_KEYS_FILE` fails registry validation or file persistence during startup
+- **THEN** the diagnostic identifies the registry variable (`TENANT_KEYS` or `TENANT_KEYS_FILE`) and value-free field path without printing registry contents, secrets, or filesystem paths

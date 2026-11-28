@@ -3,6 +3,7 @@ export interface RuntimeConfig {
   readonly port: number;
   readonly shutdownGraceMs: number;
   readonly requestTimeoutMs: number;
+  readonly tenantKeysFile?: string;
 }
 
 export type RuntimeEnvironment = Readonly<Record<string, string | undefined>>;
@@ -20,7 +21,11 @@ const REQUEST_TIMEOUT_MS_MIN = 1;
 const REQUEST_TIMEOUT_MS_MAX = 300_000;
 
 export type RuntimeConfigVariable =
-  "HOST" | "PORT" | "SHUTDOWN_GRACE_MS" | "REQUEST_TIMEOUT_MS";
+  | "HOST"
+  | "PORT"
+  | "SHUTDOWN_GRACE_MS"
+  | "REQUEST_TIMEOUT_MS"
+  | "TENANT_KEYS_FILE";
 
 export class RuntimeConfigError extends Error {
   readonly invalidVariables: readonly RuntimeConfigVariable[];
@@ -94,6 +99,17 @@ export function loadRuntimeConfig(
     invalidVariables.push("REQUEST_TIMEOUT_MS");
   }
 
+  const configuredTenantKeysFile = environment.TENANT_KEYS_FILE;
+  let tenantKeysFile: string | undefined;
+  if (configuredTenantKeysFile !== undefined) {
+    const trimmed = configuredTenantKeysFile.trim();
+    if (trimmed.length === 0 || trimmed.includes("\0")) {
+      invalidVariables.push("TENANT_KEYS_FILE");
+    } else {
+      tenantKeysFile = trimmed;
+    }
+  }
+
   if (invalidVariables.length > 0) {
     throw new RuntimeConfigError(invalidVariables);
   }
@@ -111,5 +127,6 @@ export function loadRuntimeConfig(
     port,
     shutdownGraceMs,
     requestTimeoutMs,
+    ...(tenantKeysFile !== undefined ? { tenantKeysFile } : {}),
   });
 }

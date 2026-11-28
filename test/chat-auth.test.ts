@@ -391,8 +391,7 @@ function customAuthorizeRegistry(
   decision: AuthorizationDecision,
 ): TenantRegistry {
   return Object.freeze({
-    tenants: base.tenants,
-    authenticate: (auth) => base.authenticate(auth),
+    ...base,
     authorize: () => decision,
   });
 }

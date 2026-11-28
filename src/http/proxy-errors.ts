@@ -1,10 +1,19 @@
 import { NormalizedProviderError } from "../domain/provider-contracts.js";
+import { KeyLifecycleError } from "../domain/tenant-identity.js";
 
 const ERRORS = {
   invalid_request: [400, "invalid_request_error", "Invalid request."],
   invalid_api_key: [401, "invalid_request_error", "Invalid API key."],
   permission_denied: [403, "permission_error", "Permission denied."],
   model_not_found: [404, "invalid_request_error", "Model not found."],
+  key_not_found: [404, "invalid_request_error", "Key not found."],
+  key_conflict: [409, "invalid_request_error", "Key already exists."],
+  key_revoked: [409, "invalid_request_error", "Key is revoked."],
+  key_limit_exceeded: [
+    409,
+    "invalid_request_error",
+    "Tenant key limit exceeded.",
+  ],
   request_too_large: [413, "invalid_request_error", "Request body too large."],
   unsupported_media_type: [
     415,
@@ -22,6 +31,11 @@ const ERRORS = {
     503,
     "server_error",
     "No eligible deployment available.",
+  ],
+  key_lifecycle_unavailable: [
+    503,
+    "server_error",
+    "Key lifecycle requires durable storage.",
   ],
   upstream_error: [502, "server_error", "Upstream request failed."],
   invalid_provider_response: [
@@ -48,7 +62,12 @@ export class ProxyError extends Error {
       error: Object.freeze({
         message,
         type,
-        param: code === "model_not_found" ? "model" : null,
+        param:
+          code === "model_not_found"
+            ? "model"
+            : code === "key_not_found"
+              ? "keyId"
+              : null,
         code,
       }),
     });
@@ -57,6 +76,7 @@ export class ProxyError extends Error {
 
 export function normalizeProxyError(error: unknown): ProxyError {
   if (error instanceof ProxyError) return error;
+  if (error instanceof KeyLifecycleError) return new ProxyError(error.code);
   if (error instanceof NormalizedProviderError) {
     const codes = {
       invalid_request: "invalid_request",

@@ -7,11 +7,11 @@ Defines tenant-scoped roles, the fixed permission catalog, key-level role assign
 
 ### Requirement: Tenant-scoped role definitions
 
-Each tenant SHALL define one or more roles. A role MUST have a stable identifier matching `^[a-z0-9-]{1,32}$` and unique within its tenant, an explicit boolean `enabled` fact, and one or more unique permissions from the fixed catalog (`chat.completions.create` in this slice). Malformed or duplicate role identifiers, unknown or duplicate permissions, empty permission lists, and unknown fields MUST be rejected before any listener opens.
+Each tenant SHALL define one or more roles. A role MUST have a stable identifier matching `^[a-z0-9-]{1,32}$` and unique within its tenant, an explicit boolean `enabled` fact, and one or more unique permissions from the fixed catalog (`chat.completions.create` and `keys.manage` in this slice). Malformed or duplicate role identifiers, unknown or duplicate permissions, empty permission lists, and unknown fields MUST be rejected before any listener opens.
 
 #### Scenario: Valid role is accepted
 
-- **WHEN** a tenant defines a role with a unique identifier, `enabled: true`, and the `chat.completions.create` permission
+- **WHEN** a tenant defines a role with a unique identifier, `enabled: true`, and one or more permissions from `chat.completions.create` and `keys.manage`
 - **THEN** startup accepts the role and it is available to keys in that tenant
 
 #### Scenario: Malformed role identifier is rejected
@@ -75,27 +75,27 @@ Every key record SHALL assign one or more roles defined by the same tenant. Effe
 
 ### Requirement: Permission evaluation
 
-An authorization decision SHALL allow an operation only when at least one enabled role assigned to the key contains the operation's permission. Disabled roles MUST contribute no permissions. A key with no enabled role granting the permission MUST be denied.
+An authorization decision SHALL allow an operation only when at least one enabled role assigned to the key in the current registry snapshot contains the operation's permission (`chat.completions.create` for chat completions, `keys.manage` for virtual-key lifecycle endpoints). Disabled roles MUST contribute no permissions. A key with no enabled role granting the permission MUST be denied.
 
 #### Scenario: Granted permission is allowed
 
-- **WHEN** a key's enabled role contains `chat.completions.create`
-- **THEN** authorization allows the chat request to proceed
+- **WHEN** a key's enabled role contains `chat.completions.create` for a chat request or `keys.manage` for a key lifecycle request
+- **THEN** authorization allows the request to proceed
 
 #### Scenario: Missing permission is denied
 
-- **WHEN** a key's enabled roles do not contain `chat.completions.create`
-- **THEN** authorization denies the chat request
+- **WHEN** a key's enabled roles do not contain the operation's required permission (`chat.completions.create` or `keys.manage`)
+- **THEN** authorization denies the request with HTTP 403 `permission_denied`
 
 #### Scenario: Disabled role contributes nothing
 
 - **WHEN** a key's only role containing the permission is disabled
-- **THEN** authorization denies the chat request
+- **THEN** authorization denies the request
 
 #### Scenario: Another enabled role still grants
 
 - **WHEN** one assigned role is disabled and another enabled role contains the permission
-- **THEN** authorization allows the chat request
+- **THEN** authorization allows the request
 
 ### Requirement: Uniform authorization failure
 

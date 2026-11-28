@@ -7,7 +7,7 @@ import {
   type RuntimeEnvironment,
 } from "./config.js";
 import {
-  loadTenantRegistry,
+  initializeTenantRegistry,
   TenantRegistryConfigError,
 } from "./domain/tenant-identity.js";
 
@@ -110,7 +110,10 @@ export async function startServer(
   environment: RuntimeEnvironment = process.env,
 ): Promise<void> {
   const config = loadRuntimeConfig(environment);
-  const tenantRegistry = loadTenantRegistry(environment.TENANT_KEYS);
+  const tenantRegistry = await initializeTenantRegistry({
+    tenantKeys: environment.TENANT_KEYS,
+    tenantKeysFile: config.tenantKeysFile,
+  });
   const app = createApp({
     requestTimeoutMs: config.requestTimeoutMs,
     tenantRegistry,

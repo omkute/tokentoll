@@ -5,6 +5,7 @@ import type { ModelDeployment } from "./domain/model-deployment.js";
 import type { ProviderAdapter } from "./domain/provider-adapter.js";
 import type { TenantRegistry } from "./domain/tenant-identity.js";
 import { registerChatCompletions } from "./http/chat-completions.js";
+import { registerKeys } from "./http/keys.js";
 import { createMockChat } from "./mock-chat.js";
 
 export interface CreateAppOptions {
@@ -33,6 +34,7 @@ export function createApp(options: CreateAppOptions): FastifyInstance {
     options.tenantRegistry,
     options.requestTimeoutMs,
   );
+  registerKeys(app, options.tenantRegistry);
 
   return app;
 }

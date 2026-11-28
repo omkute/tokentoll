@@ -3,15 +3,22 @@ import {
   randomBytes as secureRandomBytes,
   timingSafeEqual,
 } from "node:crypto";
+import * as fs from "node:fs/promises";
+import * as path from "node:path";
 
 import { DomainValidationError } from "./validation.js";
 
 export const TENANT_KEYS_VARIABLE = "TENANT_KEYS";
+export const TENANT_KEYS_FILE_VARIABLE = "TENANT_KEYS_FILE";
 export const PERMISSION_CHAT_COMPLETIONS_CREATE =
   "chat.completions.create" as const;
+export const PERMISSION_KEYS_MANAGE = "keys.manage" as const;
 export const PERMISSION_CATALOG = Object.freeze([
   PERMISSION_CHAT_COMPLETIONS_CREATE,
+  PERMISSION_KEYS_MANAGE,
 ] as const);
+export const MAX_KEYS_PER_TENANT = 256;
+export const MAX_ROLES_PER_KEY = 16;
 
 export type Permission = (typeof PERMISSION_CATALOG)[number];
 export type AuthorizationReason =
@@ -64,13 +71,79 @@ export interface TenantContext {
   readonly keyId: string;
 }
 
+export type KeyLifecycleErrorCode =
+  | "invalid_request"
+  | "key_not_found"
+  | "key_conflict"
+  | "key_revoked"
+  | "key_limit_exceeded"
+  | "key_lifecycle_unavailable"
+  | "gateway_busy"
+  | "internal_error";
+
+export class KeyLifecycleError extends Error {
+  readonly code: KeyLifecycleErrorCode;
+
+  constructor(code: KeyLifecycleErrorCode) {
+    super(`Key lifecycle error: ${code}`);
+    this.name = "KeyLifecycleError";
+    this.code = code;
+  }
+}
+
+export interface CreateVirtualKeyInput {
+  readonly tenantId: string;
+  readonly roles: readonly string[];
+  readonly id?: string;
+}
+
+export interface CreatedVirtualKey {
+  readonly id: string;
+  readonly key: string;
+  readonly enabled: true;
+  readonly roles: readonly string[];
+}
+
+export interface RotateVirtualKeyInput {
+  readonly tenantId: string;
+  readonly keyId: string;
+}
+
+export interface RotatedVirtualKey {
+  readonly id: string;
+  readonly key: string;
+  readonly enabled: true;
+  readonly roles: readonly string[];
+}
+
+export interface RevokeVirtualKeyInput {
+  readonly tenantId: string;
+  readonly keyId: string;
+}
+
+export interface RevokedVirtualKey {
+  readonly id: string;
+  readonly enabled: false;
+  readonly roles: readonly string[];
+}
+
+export interface CreateTenantRegistryOptions {
+  readonly persist?: (tenants: readonly TenantRecord[]) => Promise<void>;
+  readonly randomBytes?: (size: number) => Buffer;
+}
+
 export interface TenantRegistry {
   readonly tenants: readonly TenantRecord[];
+  readonly durable: boolean;
   authenticate(authorization: string | undefined): TenantContext | undefined;
   authorize(
     context: TenantContext,
     permission: Permission,
   ): AuthorizationDecision;
+  createKey(input: CreateVirtualKeyInput): Promise<CreatedVirtualKey>;
+  rotateKey(input: RotateVirtualKeyInput): Promise<RotatedVirtualKey>;
+  revokeKey(input: RevokeVirtualKeyInput): Promise<RevokedVirtualKey>;
+  close(): Promise<void>;
 }
 
 export interface GeneratedVirtualKey {
@@ -88,14 +161,22 @@ interface ResolvedKey {
   readonly roleIds: readonly string[];
 }
 
+export type TenantRegistrySourceVariable =
+  typeof TENANT_KEYS_VARIABLE | typeof TENANT_KEYS_FILE_VARIABLE;
+
 export class TenantRegistryConfigError extends Error {
   readonly invalidPaths: readonly string[];
+  readonly variable: TenantRegistrySourceVariable;
 
-  constructor(invalidPaths: readonly string[] = []) {
+  constructor(
+    invalidPaths: readonly string[] = [],
+    variable: TenantRegistrySourceVariable = TENANT_KEYS_VARIABLE,
+  ) {
     const detail =
       invalidPaths.length === 0 ? "" : ` (${invalidPaths.join(", ")})`;
-    super(`Invalid runtime configuration: ${TENANT_KEYS_VARIABLE}${detail}`);
+    super(`Invalid runtime configuration: ${variable}${detail}`);
     this.name = "TenantRegistryConfigError";
+    this.variable = variable;
     this.invalidPaths = Object.freeze([...invalidPaths]);
   }
 }
@@ -254,7 +335,16 @@ function authorize(
   return evaluatePermission(tenantRoles, key.roleIds, permission);
 }
 
-export function createTenantRegistry(input: unknown): TenantRegistry {
+interface RegistrySnapshot {
+  readonly tenants: readonly TenantRecord[];
+  readonly resolvedKeys: ReadonlyMap<string, ResolvedKey>;
+  readonly rolesByTenant: ReadonlyMap<string, ReadonlyMap<string, TenantRole>>;
+  readonly keyHashes: ReadonlySet<string>;
+}
+
+const MAX_GENERATION_RETRIES = 4;
+
+function buildRegistrySnapshot(input: unknown): RegistrySnapshot {
   if (!isRecord(input)) {
     throw new DomainValidationError(["registry"]);
   }
@@ -295,7 +385,11 @@ export function createTenantRegistry(input: unknown): TenantRegistry {
     if (!Array.isArray(candidate.roles) || candidate.roles.length === 0) {
       tenantInvalidPaths.push(`${tenantPath}.roles`);
     }
-    if (!Array.isArray(candidate.keys) || candidate.keys.length === 0) {
+    if (
+      !Array.isArray(candidate.keys) ||
+      candidate.keys.length === 0 ||
+      candidate.keys.length > MAX_KEYS_PER_TENANT
+    ) {
       tenantInvalidPaths.push(`${tenantPath}.keys`);
     }
     if (tenantInvalidPaths.length > 0) {
@@ -397,7 +491,8 @@ export function createTenantRegistry(input: unknown): TenantRegistry {
       }
       if (
         !Array.isArray(keyCandidate.roles) ||
-        keyCandidate.roles.length === 0
+        keyCandidate.roles.length === 0 ||
+        keyCandidate.roles.length > MAX_ROLES_PER_KEY
       ) {
         keyInvalidPaths.push(`${keyPath}.roles`);
       }
@@ -463,33 +558,463 @@ export function createTenantRegistry(input: unknown): TenantRegistry {
 
   return Object.freeze({
     tenants: Object.freeze(tenants),
-    authenticate: (authorization: string | undefined) =>
-      authenticate(resolvedKeys, authorization),
-    authorize: (context: TenantContext, permission: Permission) =>
-      authorize(resolvedKeys, rolesByTenant, context, permission),
+    resolvedKeys,
+    rolesByTenant,
+    keyHashes,
   });
 }
 
-export function loadTenantRegistry(raw: string | undefined): TenantRegistry {
+function generateUniqueSecret(
+  existingHashes: ReadonlySet<string>,
+  randomBytes: (size: number) => Buffer,
+): { readonly secret: string; readonly hash: string } {
+  for (let attempt = 0; attempt < MAX_GENERATION_RETRIES; attempt++) {
+    const secret = randomBytes(32).toString("base64url");
+    if (!isCanonicalSecret(secret)) continue;
+    const hash = hashVirtualKeySecret(secret);
+    if (!existingHashes.has(hash)) {
+      return { secret, hash };
+    }
+  }
+  throw new KeyLifecycleError("key_conflict");
+}
+
+function generateUniqueKeyId(
+  existingKeys: ReadonlyMap<string, ResolvedKey>,
+  randomBytes: (size: number) => Buffer,
+): string {
+  for (let attempt = 0; attempt < MAX_GENERATION_RETRIES; attempt++) {
+    const candidate = `key-${randomBytes(8).toString("hex")}`;
+    if (KEY_ID_PATTERN.test(candidate) && !existingKeys.has(candidate)) {
+      return candidate;
+    }
+  }
+  throw new KeyLifecycleError("key_conflict");
+}
+
+export function createTenantRegistry(
+  input: unknown,
+  options: CreateTenantRegistryOptions = {},
+): TenantRegistry {
+  let currentSnapshot = buildRegistrySnapshot(input);
+  const persist = options.persist;
+  const randomBytes = options.randomBytes ?? secureRandomBytes;
+  let closing = false;
+  let mutationChain: Promise<void> = Promise.resolve();
+
+  function runSerialized<T>(operation: () => Promise<T>): Promise<T> {
+    if (persist === undefined) {
+      return Promise.reject(new KeyLifecycleError("key_lifecycle_unavailable"));
+    }
+    if (closing) {
+      return Promise.reject(new KeyLifecycleError("gateway_busy"));
+    }
+
+    const resultPromise = mutationChain.then(async () => {
+      if (closing) {
+        throw new KeyLifecycleError("gateway_busy");
+      }
+      return operation();
+    });
+
+    mutationChain = resultPromise.then(
+      () => undefined,
+      () => undefined,
+    );
+
+    return resultPromise;
+  }
+
+  async function commitSnapshot(
+    nextTenants: readonly TenantRecord[],
+  ): Promise<void> {
+    if (persist === undefined) {
+      throw new KeyLifecycleError("key_lifecycle_unavailable");
+    }
+    let nextSnapshot: RegistrySnapshot;
+    try {
+      nextSnapshot = buildRegistrySnapshot({ tenants: nextTenants });
+    } catch {
+      throw new KeyLifecycleError("internal_error");
+    }
+    try {
+      await persist(nextSnapshot.tenants);
+    } catch {
+      throw new KeyLifecycleError("internal_error");
+    }
+    currentSnapshot = nextSnapshot;
+  }
+
+  return Object.freeze({
+    get tenants() {
+      return currentSnapshot.tenants;
+    },
+    durable: persist !== undefined,
+    authenticate: (authorization: string | undefined) =>
+      authenticate(currentSnapshot.resolvedKeys, authorization),
+    authorize: (context: TenantContext, permission: Permission) =>
+      authorize(
+        currentSnapshot.resolvedKeys,
+        currentSnapshot.rolesByTenant,
+        context,
+        permission,
+      ),
+    createKey: (createInput: CreateVirtualKeyInput) =>
+      runSerialized(async () => {
+        if (
+          !isNonBlankString(createInput.tenantId) ||
+          !Array.isArray(createInput.roles) ||
+          createInput.roles.length === 0 ||
+          createInput.roles.length > MAX_ROLES_PER_KEY
+        ) {
+          throw new KeyLifecycleError("invalid_request");
+        }
+        if (
+          createInput.id !== undefined &&
+          (typeof createInput.id !== "string" ||
+            !KEY_ID_PATTERN.test(createInput.id))
+        ) {
+          throw new KeyLifecycleError("invalid_request");
+        }
+
+        const tenantRoles = currentSnapshot.rolesByTenant.get(
+          createInput.tenantId,
+        );
+        const tenantRecord = currentSnapshot.tenants.find(
+          (tenant) => tenant.id === createInput.tenantId,
+        );
+        if (
+          tenantRoles === undefined ||
+          tenantRecord === undefined ||
+          !tenantRecord.enabled
+        ) {
+          throw new KeyLifecycleError("invalid_request");
+        }
+
+        const assignedRoles: string[] = [];
+        const seenRoles = new Set<string>();
+        for (const roleId of createInput.roles) {
+          if (
+            typeof roleId !== "string" ||
+            !ROLE_ID_PATTERN.test(roleId) ||
+            !tenantRoles.has(roleId) ||
+            seenRoles.has(roleId)
+          ) {
+            throw new KeyLifecycleError("invalid_request");
+          }
+          seenRoles.add(roleId);
+          assignedRoles.push(roleId);
+        }
+
+        if (
+          createInput.id !== undefined &&
+          currentSnapshot.resolvedKeys.has(createInput.id)
+        ) {
+          throw new KeyLifecycleError("key_conflict");
+        }
+        if (tenantRecord.keys.length >= MAX_KEYS_PER_TENANT) {
+          throw new KeyLifecycleError("key_limit_exceeded");
+        }
+
+        const keyId =
+          createInput.id ??
+          generateUniqueKeyId(currentSnapshot.resolvedKeys, randomBytes);
+        const { secret, hash } = generateUniqueSecret(
+          currentSnapshot.keyHashes,
+          randomBytes,
+        );
+        const frozenRoles = Object.freeze(assignedRoles);
+        const newKeyRecord: TenantVirtualKey = Object.freeze({
+          id: keyId,
+          hash,
+          enabled: true,
+          roles: frozenRoles,
+        });
+
+        const nextTenants = currentSnapshot.tenants.map((tenant) =>
+          tenant.id === createInput.tenantId
+            ? Object.freeze({
+                ...tenant,
+                keys: Object.freeze([...tenant.keys, newKeyRecord]),
+              })
+            : tenant,
+        );
+
+        await commitSnapshot(nextTenants);
+
+        return Object.freeze({
+          id: keyId,
+          key: `tt_${keyId}_${secret}`,
+          enabled: true as const,
+          roles: frozenRoles,
+        });
+      }),
+    rotateKey: (rotateInput: RotateVirtualKeyInput) =>
+      runSerialized(async () => {
+        if (
+          !isNonBlankString(rotateInput.tenantId) ||
+          typeof rotateInput.keyId !== "string" ||
+          !KEY_ID_PATTERN.test(rotateInput.keyId)
+        ) {
+          throw new KeyLifecycleError("invalid_request");
+        }
+
+        const resolved = currentSnapshot.resolvedKeys.get(rotateInput.keyId);
+        if (
+          resolved === undefined ||
+          resolved.tenantId !== rotateInput.tenantId
+        ) {
+          throw new KeyLifecycleError("key_not_found");
+        }
+        if (!resolved.enabled) {
+          throw new KeyLifecycleError("key_revoked");
+        }
+
+        const { secret, hash } = generateUniqueSecret(
+          currentSnapshot.keyHashes,
+          randomBytes,
+        );
+
+        const nextTenants = currentSnapshot.tenants.map((tenant) =>
+          tenant.id === rotateInput.tenantId
+            ? Object.freeze({
+                ...tenant,
+                keys: Object.freeze(
+                  tenant.keys.map((key) =>
+                    key.id === rotateInput.keyId
+                      ? Object.freeze({
+                          id: key.id,
+                          hash,
+                          enabled: true,
+                          roles: key.roles,
+                        })
+                      : key,
+                  ),
+                ),
+              })
+            : tenant,
+        );
+
+        await commitSnapshot(nextTenants);
+
+        return Object.freeze({
+          id: rotateInput.keyId,
+          key: `tt_${rotateInput.keyId}_${secret}`,
+          enabled: true as const,
+          roles: resolved.roleIds,
+        });
+      }),
+    revokeKey: (revokeInput: RevokeVirtualKeyInput) =>
+      runSerialized(async () => {
+        if (
+          !isNonBlankString(revokeInput.tenantId) ||
+          typeof revokeInput.keyId !== "string" ||
+          !KEY_ID_PATTERN.test(revokeInput.keyId)
+        ) {
+          throw new KeyLifecycleError("invalid_request");
+        }
+
+        const resolved = currentSnapshot.resolvedKeys.get(revokeInput.keyId);
+        if (
+          resolved === undefined ||
+          resolved.tenantId !== revokeInput.tenantId
+        ) {
+          throw new KeyLifecycleError("key_not_found");
+        }
+
+        if (resolved.enabled) {
+          const nextTenants = currentSnapshot.tenants.map((tenant) =>
+            tenant.id === revokeInput.tenantId
+              ? Object.freeze({
+                  ...tenant,
+                  keys: Object.freeze(
+                    tenant.keys.map((key) =>
+                      key.id === revokeInput.keyId
+                        ? Object.freeze({
+                            id: key.id,
+                            hash: key.hash,
+                            enabled: false,
+                            roles: key.roles,
+                          })
+                        : key,
+                    ),
+                  ),
+                })
+              : tenant,
+          );
+
+          await commitSnapshot(nextTenants);
+        }
+
+        return Object.freeze({
+          id: revokeInput.keyId,
+          enabled: false as const,
+          roles: resolved.roleIds,
+        });
+      }),
+    close: async () => {
+      closing = true;
+      await mutationChain;
+    },
+  });
+}
+
+async function syncDirectoryBestEffort(directory: string): Promise<void> {
+  let dirHandle: fs.FileHandle | undefined;
+  try {
+    dirHandle = await fs.open(directory, "r");
+    await dirHandle.sync();
+  } catch {
+    // Directory fsync is unsupported on some platforms/filesystems (e.g., EINVAL/ENOTSUP/EISDIR/EPERM).
+  } finally {
+    await dirHandle?.close().catch(() => undefined);
+  }
+}
+
+export async function writeTenantRegistryFile(
+  filePath: string,
+  tenants: readonly TenantRecord[],
+  randomBytes: (size: number) => Buffer = secureRandomBytes,
+): Promise<void> {
+  const directory = path.dirname(filePath);
+  const baseName = path.basename(filePath);
+  const tempPath = path.join(
+    directory,
+    `.${baseName}.${randomBytes(8).toString("hex")}.tmp`,
+  );
+  const payload = `${JSON.stringify({ tenants }, null, 2)}\n`;
+
+  let handle: fs.FileHandle | undefined;
+  let renamed = false;
+  try {
+    handle = await fs.open(tempPath, "wx", 0o600);
+    await handle.writeFile(payload, "utf8");
+    await handle.chmod(0o600);
+    await handle.sync();
+    await handle.close();
+    handle = undefined;
+
+    await fs.chmod(tempPath, 0o600);
+    await fs.rename(tempPath, filePath);
+    renamed = true;
+  } finally {
+    if (handle !== undefined) {
+      await handle.close().catch(() => undefined);
+    }
+    if (!renamed) {
+      await fs.rm(tempPath, { force: true }).catch(() => undefined);
+    }
+  }
+
+  await syncDirectoryBestEffort(directory);
+}
+
+function parseAndCreateTenantRegistry(
+  raw: string | undefined,
+  variable: TenantRegistrySourceVariable,
+  options: CreateTenantRegistryOptions = {},
+): TenantRegistry {
   if (raw === undefined || raw.trim().length === 0) {
-    throw new TenantRegistryConfigError();
+    throw new TenantRegistryConfigError([], variable);
   }
 
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
   } catch {
-    throw new TenantRegistryConfigError(["json"]);
+    throw new TenantRegistryConfigError(["json"], variable);
   }
 
   try {
-    return createTenantRegistry(parsed);
+    return createTenantRegistry(parsed, options);
   } catch (error) {
     if (error instanceof DomainValidationError) {
-      throw new TenantRegistryConfigError(error.invalidPaths);
+      throw new TenantRegistryConfigError(error.invalidPaths, variable);
     }
     throw error;
   }
+}
+
+export function loadTenantRegistry(
+  raw: string | undefined,
+  options: CreateTenantRegistryOptions = {},
+): TenantRegistry {
+  return parseAndCreateTenantRegistry(raw, TENANT_KEYS_VARIABLE, options);
+}
+
+export interface InitializeTenantRegistryOptions {
+  readonly tenantKeys?: string | undefined;
+  readonly tenantKeysFile?: string | undefined;
+  readonly randomBytes?: (size: number) => Buffer;
+  readonly persist?: (tenants: readonly TenantRecord[]) => Promise<void>;
+}
+
+export async function initializeTenantRegistry(
+  options: InitializeTenantRegistryOptions,
+): Promise<TenantRegistry> {
+  const { tenantKeys, tenantKeysFile, randomBytes } = options;
+
+  if (tenantKeysFile === undefined) {
+    return loadTenantRegistry(tenantKeys, {
+      ...(randomBytes !== undefined ? { randomBytes } : {}),
+      ...(options.persist !== undefined ? { persist: options.persist } : {}),
+    });
+  }
+
+  const trimmedFilePath = tenantKeysFile.trim();
+  if (trimmedFilePath.length === 0 || trimmedFilePath.includes("\0")) {
+    throw new TenantRegistryConfigError([], TENANT_KEYS_FILE_VARIABLE);
+  }
+
+  const persist =
+    options.persist ??
+    ((tenants: readonly TenantRecord[]) =>
+      writeTenantRegistryFile(trimmedFilePath, tenants, randomBytes));
+
+  let existingRaw: string | undefined;
+  try {
+    existingRaw = await fs.readFile(trimmedFilePath, "utf8");
+  } catch (error) {
+    const code =
+      typeof error === "object" && error !== null && "code" in error
+        ? error.code
+        : undefined;
+    if (code !== "ENOENT") {
+      throw new TenantRegistryConfigError([], TENANT_KEYS_FILE_VARIABLE);
+    }
+  }
+
+  if (existingRaw !== undefined) {
+    return parseAndCreateTenantRegistry(
+      existingRaw,
+      TENANT_KEYS_FILE_VARIABLE,
+      {
+        persist,
+        ...(randomBytes !== undefined ? { randomBytes } : {}),
+      },
+    );
+  }
+
+  const registry = parseAndCreateTenantRegistry(
+    tenantKeys,
+    TENANT_KEYS_VARIABLE,
+    {
+      persist,
+      ...(randomBytes !== undefined ? { randomBytes } : {}),
+    },
+  );
+
+  try {
+    await writeTenantRegistryFile(
+      trimmedFilePath,
+      registry.tenants,
+      randomBytes,
+    );
+  } catch {
+    throw new TenantRegistryConfigError([], TENANT_KEYS_FILE_VARIABLE);
+  }
+
+  return registry;
 }
 
 export function generateVirtualKey(

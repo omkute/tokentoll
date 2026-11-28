@@ -195,6 +195,47 @@ test("malformed tenant registry JSON fails before opening a listener", async () 
   await expect(fetch(`http://127.0.0.1:${port}/health`)).rejects.toThrow();
 });
 
+test("empty TENANT_KEYS_FILE fails as a runtime variable before evaluating TENANT_KEYS", async () => {
+  const port = await unusedPort();
+  const result = await runProductionServer({
+    HOST: "127.0.0.1",
+    PORT: String(port),
+    SHUTDOWN_GRACE_MS: "100",
+    TENANT_KEYS_FILE: "   ",
+    TENANT_KEYS: "{",
+  });
+
+  expect(result.code).toBe(1);
+  expect(result.signal).toBeNull();
+  expect(result.stdout).toBe("");
+  expect(result.stderr.trim()).toBe(
+    "Invalid runtime configuration: TENANT_KEYS_FILE",
+  );
+  await expect(fetch(`http://127.0.0.1:${port}/health`)).rejects.toThrow();
+});
+
+test("unwritable TENANT_KEYS_FILE path fails safely without disclosing the file path", async () => {
+  const port = await unusedPort();
+  const secretPath = "/nonexistent-dir-sentinel-98765/tenant-keys.json";
+  const result = await runProductionServer({
+    HOST: "127.0.0.1",
+    PORT: String(port),
+    SHUTDOWN_GRACE_MS: "100",
+    TENANT_KEYS_FILE: secretPath,
+    TENANT_KEYS: TEST_TENANT_KEYS,
+  });
+
+  expect(result.code).toBe(1);
+  expect(result.signal).toBeNull();
+  expect(result.stdout).toBe("");
+  expect(result.stderr.trim()).toBe(
+    "Invalid runtime configuration: TENANT_KEYS_FILE",
+  );
+  expect(result.stderr).not.toContain("nonexistent-dir-sentinel-98765");
+  expect(result.stderr).not.toContain("tenant-keys.json");
+  await expect(fetch(`http://127.0.0.1:${port}/health`)).rejects.toThrow();
+});
+
 test("an unavailable address fails without replacing its listener", async () => {
   const occupyingServer = createServer((_request, response) => {
     response.end("occupied");

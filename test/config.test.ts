@@ -34,19 +34,21 @@ describe("loadRuntimeConfig", () => {
     expect(Object.isFrozen(config)).toBe(true);
   });
 
-  test("loads valid overrides", () => {
+  test("loads valid overrides including TENANT_KEYS_FILE", () => {
     expect(
       loadRuntimeConfig({
         HOST: "127.0.0.1",
         PORT: "8080",
         SHUTDOWN_GRACE_MS: "2500",
         REQUEST_TIMEOUT_MS: "45000",
+        TENANT_KEYS_FILE: "./data/tenant-keys.json",
       }),
     ).toEqual({
       host: "127.0.0.1",
       port: 8080,
       shutdownGraceMs: 2500,
       requestTimeoutMs: 45_000,
+      tenantKeysFile: "./data/tenant-keys.json",
     });
   });
 
@@ -57,12 +59,14 @@ describe("loadRuntimeConfig", () => {
         PORT: " 3001 ",
         SHUTDOWN_GRACE_MS: " 5000\t",
         REQUEST_TIMEOUT_MS: " 20000\t",
+        TENANT_KEYS_FILE: "  /var/lib/tokentoll/keys.json \n",
       }),
     ).toEqual({
       host: "localhost",
       port: 3001,
       shutdownGraceMs: 5000,
       requestTimeoutMs: 20_000,
+      tenantKeysFile: "/var/lib/tokentoll/keys.json",
     });
   });
 
@@ -127,14 +131,33 @@ describe("loadRuntimeConfig", () => {
     expectInvalid({ HOST: host }, ["HOST"]);
   });
 
+  test.each(["", " ", "\t\n", "/tmp/keys\0.json"])(
+    "rejects an empty or NUL-containing TENANT_KEYS_FILE: %j",
+    (filePath) => {
+      try {
+        loadRuntimeConfig({ TENANT_KEYS_FILE: filePath });
+        throw new Error("Expected runtime configuration to be rejected");
+      } catch (error) {
+        expect(error).toBeInstanceOf(RuntimeConfigError);
+        const configError = error as RuntimeConfigError;
+        expect(configError.invalidVariables).toEqual(["TENANT_KEYS_FILE"]);
+        expect(configError.message).toBe(
+          "Invalid runtime configuration: TENANT_KEYS_FILE",
+        );
+        expect(configError.message).not.toContain("/tmp/keys");
+      }
+    },
+  );
+
   test("reports multiple invalid supported variables together", () => {
     expectInvalid(
       {
         HOST: " ",
         PORT: "65536",
         SHUTDOWN_GRACE_MS: "1.5",
+        TENANT_KEYS_FILE: "   ",
       },
-      ["HOST", "PORT", "SHUTDOWN_GRACE_MS"],
+      ["HOST", "PORT", "SHUTDOWN_GRACE_MS", "TENANT_KEYS_FILE"],
     );
   });
 

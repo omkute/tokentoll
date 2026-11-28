@@ -95,27 +95,36 @@ curl http://127.0.0.1:3000/health
 
 ### Runtime configuration
 
-| Variable             | Default   | Valid values                                         |
-| -------------------- | --------- | ---------------------------------------------------- |
-| `HOST`               | `0.0.0.0` | A non-empty string after whitespace trimming         |
-| `PORT`               | `3000`    | A decimal integer from `1` through `65535`           |
-| `SHUTDOWN_GRACE_MS`  | `10000`   | A decimal integer from `1` through `60000` ms        |
-| `REQUEST_TIMEOUT_MS` | `30000`   | A decimal integer from `1` through `300000` ms       |
-| `TENANT_KEYS`        | required  | A strict JSON tenant, role, and virtual-key registry |
+| Variable             | Default              | Valid values                                                                                 |
+| -------------------- | -------------------- | -------------------------------------------------------------------------------------------- |
+| `HOST`               | `0.0.0.0`            | A non-empty string after whitespace trimming                                                 |
+| `PORT`               | `3000`               | A decimal integer from `1` through `65535`                                                   |
+| `SHUTDOWN_GRACE_MS`  | `10000`              | A decimal integer from `1` through `60000` ms                                                |
+| `REQUEST_TIMEOUT_MS` | `30000`              | A decimal integer from `1` through `300000` ms                                               |
+| `TENANT_KEYS_FILE`   | optional (in-memory) | A non-empty filesystem path (after trimming, without NUL bytes) to a JSON registry file      |
+| `TENANT_KEYS`        | required if no file  | A strict JSON tenant, role, and virtual-key registry (used in memory or to bootstrap a file) |
 
-Invalid configuration fails before the HTTP listener opens. `GET /health`
-reports process liveness only; it does not claim downstream readiness.
+When `TENANT_KEYS_FILE` is set and points to an existing file, startup loads and
+validates that file and ignores `TENANT_KEYS`. When `TENANT_KEYS_FILE` is set
+and does not exist yet (`ENOENT`), startup requires and validates `TENANT_KEYS`
+and atomically creates `TENANT_KEYS_FILE` with mode `0600` before opening the
+HTTP listener. When `TENANT_KEYS_FILE` is omitted, startup loads `TENANT_KEYS`
+in memory and refuses `POST /v1/keys*` lifecycle mutations with HTTP 503
+`key_lifecycle_unavailable`. Invalid configuration fails before the HTTP
+listener opens. `GET /health` reports process liveness only; it does not claim
+downstream readiness.
 
-### Tenant authentication and RBAC authorization
+### Tenant authentication, RBAC authorization, and virtual-key lifecycle
 
 Every chat request must send an opaque virtual key whose enabled tenant roles
-grant `chat.completions.create`. The `TENANT_KEYS` registry contains only tenant
-metadata, tenant-scoped role definitions, and SHA-256 key digests with role
-assignments; the plaintext key is shown once by the generator and is never
-stored by the gateway.
+grant `chat.completions.create`, and every key-lifecycle request (`POST /v1/keys*`)
+must send a virtual key whose enabled tenant roles grant `keys.manage`. The
+registry contains only tenant metadata, tenant-scoped role definitions, and
+SHA-256 key digests with role assignments; plaintext virtual keys are shown once
+when generated, created, or rotated and are never stored by the gateway.
 
 ```sh
-bun run key:generate -- --role chat-user
+bun run key:generate -- --role chat-user --role key-admin
 ```
 
 Pass one or more `--role <role-id>` (or `--role=<role-id>`) arguments naming
@@ -127,7 +136,7 @@ roles defined in the key's tenant. The command prints a key such as
   "id": "key-0123456789abcdef",
   "hash": "<64 lowercase hex characters>",
   "enabled": true,
-  "roles": ["chat-user"]
+  "roles": ["chat-user", "key-admin"]
 }
 ```
 
@@ -145,6 +154,11 @@ Add that entry to a tenant's `keys` array alongside the tenant's `roles`:
           "id": "chat-user",
           "enabled": true,
           "permissions": ["chat.completions.create"]
+        },
+        {
+          "id": "key-admin",
+          "enabled": true,
+          "permissions": ["keys.manage"]
         }
       ],
       "keys": [
@@ -152,7 +166,7 @@ Add that entry to a tenant's `keys` array alongside the tenant's `roles`:
           "id": "key-0123456789abcdef",
           "hash": "<64 lowercase hex characters>",
           "enabled": true,
-          "roles": ["chat-user"]
+          "roles": ["chat-user", "key-admin"]
         }
       ]
     }
@@ -163,26 +177,27 @@ Add that entry to a tenant's `keys` array alongside the tenant's `roles`:
 Registry and RBAC rules:
 
 - **Tenants**: at least one tenant, unique non-blank `id`, non-blank `name`,
-  explicit boolean `enabled`, at least one role in `roles`, and at least one key
-  in `keys`.
+  explicit boolean `enabled`, at least one role in `roles`, and between 1 and
+  256 key records in `keys` (including revoked tombstones).
 - **Tenant-scoped roles**: each role has a unique `id` within its tenant
   matching `^[a-z0-9-]{1,32}$` (1–32 lowercase letters, digits, or hyphens), an
   explicit boolean `enabled` fact, and a non-empty array of unique permissions
   from the closed permission catalog.
-- **Permission catalog**: the fixed catalog in this slice contains only
-  `chat.completions.create`. Unknown permissions, including `*`, are rejected at
-  startup.
+- **Permission catalog**: the fixed catalog in this slice contains
+  `chat.completions.create` and `keys.manage`. Unknown permissions, including
+  `*`, are rejected at startup.
 - **Keys and role assignments**: unique key `id` matching `^[a-z0-9-]{1,32}$`
   across the whole registry, unique 64-character lowercase hex SHA-256 `hash`,
-  explicit boolean `enabled`, and a non-empty `roles` array of unique role
+  explicit boolean `enabled`, and a `roles` array of 1–16 unique role
   identifiers defined by the same tenant. Cross-tenant role references and
-  unknown roles fail startup. Use the generator for the 43-character canonical
-  base64url secret.
+  unknown roles fail startup. Use the generator or `POST /v1/keys` for the
+  43-character canonical base64url secret.
 - **Startup diagnostics**: an invalid registry stops startup before the listener
-  opens, reports only the invalid field path without its value, and never prints
-  role names, permissions, tenant identifiers, or key digests.
+  opens, reports only the invalid variable (`TENANT_KEYS` or `TENANT_KEYS_FILE`)
+  and value-free field path, and never prints file paths, role names,
+  permissions, tenant identifiers, or key digests.
 
-Send the plaintext key on each chat request:
+Send the plaintext key on each protected request:
 
 ```text
 Authorization: Bearer tt_<keyId>_<secret>
@@ -194,8 +209,9 @@ mismatched key (or a key whose tenant is disabled) returns HTTP 401
 before media-type checks, body parsing, model resolution, deployment
 eligibility, and admission. Effective permissions are the union of the key's
 enabled assigned roles in its own tenant; disabled roles contribute nothing. If
-no enabled assigned role grants `chat.completions.create`, the gateway returns
-HTTP 403 `permission_denied`:
+no enabled assigned role grants the required permission
+(`chat.completions.create` or `keys.manage`), the gateway returns HTTP 403
+`permission_denied`:
 
 ```json
 {
@@ -211,25 +227,91 @@ HTTP 403 `permission_denied`:
 Missing permission, disabled roles, and any internal role-resolution denial are
 indistinguishable on the wire, consume no admission permit, invoke no adapter,
 and log or return no role, permission, tenant, key, credential, or request
-content. Client-supplied `tenant` or `role` fields cannot influence
+content. Client-supplied `tenant`, `tenantId`, or `role` fields cannot influence
 authorization: a denied key receives 403 before body parsing, while an
 authorized key receives 400 `invalid_request`. `GET /health` remains public.
 
-#### Migration and rollback
+#### Virtual-key lifecycle endpoints
 
-1. Add a `roles` array to each tenant and a `roles` array to each key in
-   `TENANT_KEYS`.
-2. Assign at least one enabled role granting `chat.completions.create` to every
-   key that must continue serving chat completions.
-3. Deploy and start the process; startup validation fails closed before opening
-   the listener if any tenant or key omits valid roles.
-4. Changing roles or key assignments requires updating `TENANT_KEYS` and
-   restarting the process until persistent key lifecycle lands in a later M6
-   slice.
-5. **Rollback constraint**: the pre-RBAC `TENANT_KEYS` parser rejects the
-   `roles` fields on tenants and keys. Rolling back to a pre-RBAC binary
-   requires restoring the previous registry shape, and doing so removes
-   least-privilege RBAC enforcement (re-permitting any authenticated key).
+When `TENANT_KEYS_FILE` is configured, a virtual key authorized for
+`keys.manage` can create, rotate, and revoke keys within its own tenant without
+restarting the gateway. Every mutation writes a mode-`0600` sibling temporary
+file containing only SHA-256 digests, flushes it to disk, atomically renames it
+over `TENANT_KEYS_FILE`, best-effort flushes the parent directory, and only then
+swaps the in-memory lookup snapshot. Data-plane authentication and authorization
+remain in-memory $O(1)$ lookups with zero disk I/O. When `TENANT_KEYS_FILE` is
+omitted, authenticated and authorized `POST /v1/keys*` requests fail closed with
+HTTP 503 `key_lifecycle_unavailable` before body parsing or mutation.
+
+- **Create (`POST /v1/keys`)**: requires `Content-Type: application/json` (4,096
+  UTF-8 byte limit) and a JSON object `{"roles": ["<role-id>", ...], "id"?: "<key-id>"}`.
+  `roles` must list 1–16 unique role identifiers defined in the caller's tenant.
+  A `keys.manage` caller has tenant-admin role-assignment authority and may
+  assign any role defined in its own tenant, including roles the caller key does
+  not hold itself. If `id` is omitted, a `key-<16 lowercase hex>` identifier is
+  generated; if supplied, it must match `^[a-z0-9-]{1,32}$` and not collide with
+  any active or revoked key across all tenants (409 `key_conflict`). If the
+  tenant already has 256 key records (active or revoked), creation returns 409
+  `key_limit_exceeded`. On success, returns HTTP 201 with
+  `Cache-Control: no-store`, `Pragma: no-cache`, and:
+
+  ```json
+  {
+    "id": "key-0123456789abcdef",
+    "key": "tt_key-0123456789abcdef_<43-character-secret>",
+    "enabled": true,
+    "roles": ["chat-user"]
+  }
+  ```
+
+- **Rotate (`POST /v1/keys/:keyId/rotate`)**: accepts no body (or `{}` with
+  `Content-Type: application/json`, 4,096-byte limit). Validates `:keyId`
+  against `^[a-z0-9-]{1,32}$` (400 `invalid_request` if malformed). If `:keyId`
+  does not exist or belongs to another tenant, returns the uniform HTTP 404
+  `key_not_found` (`param: "keyId"`). If the key is already revoked
+  (`enabled: false`), returns HTTP 409 `key_revoked`. Otherwise generates a
+  fresh 256-bit secret, replaces the stored SHA-256 digest in place while
+  preserving `id` and `roles`, and returns HTTP 200 with
+  `Cache-Control: no-store`, `Pragma: no-cache`, and `{ id, key, enabled: true, roles }`.
+  The previous secret fails authentication with 401 immediately.
+- **Revoke (`POST /v1/keys/:keyId/revoke`)**: accepts no body (or `{}` with
+  `Content-Type: application/json`, 4,096-byte limit). Validates `:keyId` format
+  (400) and same-tenant ownership (uniform 404 `key_not_found` with
+  `param: "keyId"` if missing or cross-tenant). Marks the key record
+  `enabled: false` while retaining its tombstone record so its `keyId` and
+  digest cannot be reused, and returns HTTP 200 with
+  `{ id, enabled: false, roles }` (no `key` or `hash`). Revoking an
+  already-revoked key is idempotent and returns the same HTTP 200 envelope.
+  Self-rotation and self-revocation are supported.
+- **Concurrency and shutdown**: lifecycle mutations are serialized in process.
+  During graceful shutdown (`SIGINT`/`SIGTERM`), the gateway refuses new key
+  mutations with HTTP 503 `gateway_busy` and waits for any active persistence
+  write to complete within `SHUTDOWN_GRACE_MS`.
+
+#### Bootstrap, migration, and rollback
+
+1. **In-memory mode**: existing deployments that set only `TENANT_KEYS` continue
+   to start without changes; `POST /v1/keys*` returns 503
+   `key_lifecycle_unavailable`.
+2. **Enabling durable key lifecycle**:
+   - Define a role granting `"keys.manage"` (for example `key-admin`) in the
+     tenant's `roles` array in `TENANT_KEYS` and assign it to an initial
+     bootstrap key.
+   - Set `TENANT_KEYS_FILE` to a writable path (for example
+     `./data/tenant-keys.json`).
+   - Start the service; when `TENANT_KEYS_FILE` does not exist yet, startup
+     validates `TENANT_KEYS` and atomically bootstraps `TENANT_KEYS_FILE` with
+     mode `0600`. On subsequent restarts, `TENANT_KEYS_FILE` takes precedence
+     over `TENANT_KEYS`.
+   - Use the bootstrap key to create workload keys (`POST /v1/keys`), rotate
+     keys (`POST /v1/keys/:keyId/rotate`), or decommission the bootstrap key
+     (`POST /v1/keys/:keyId/revoke`).
+3. **Rollback constraint**: rolling back to the `rbac` binary requires unsetting
+   `TENANT_KEYS_FILE`, removing `"keys.manage"` from role `permissions` in
+   `TENANT_KEYS` (because the `rbac` parser accepts only
+   `chat.completions.create`), and supplying active key digests in
+   `TENANT_KEYS`. Rolling back to a pre-RBAC binary additionally requires
+   removing the `roles` fields from tenants and keys.
 
 ## Mock chat completions
 
@@ -403,36 +485,41 @@ data: [DONE]
   released, and the HTTP listener closes within `SHUTDOWN_GRACE_MS`.
 
 Errors use exactly `{"error":{"message":"<fixed safe message>","type":"<type>","param":null,"code":"<code>"}}`.
-Only `model_not_found` uses `param: "model"`. Submitted values and adapter
-diagnostics are excluded, and no retry instructions are emitted. The same
-envelope, type, and code appear inside the SSE error frame after a streaming
-response has committed.
+Only `model_not_found` uses `param: "model"` and `key_not_found` uses
+`param: "keyId"`. Submitted values and adapter diagnostics are excluded, and no
+retry instructions are emitted. The same envelope, type, and code appear inside
+the SSE error frame after a streaming response has committed.
 
-| HTTP | Type                    | Code                        | Meaning                              |
-| ---- | ----------------------- | --------------------------- | ------------------------------------ |
-| 400  | `invalid_request_error` | `invalid_request`           | Invalid input or malformed JSON      |
-| 401  | `invalid_request_error` | `invalid_api_key`           | Missing or invalid tenant key        |
-| 403  | `permission_error`      | `permission_denied`         | Authenticated key lacks permission   |
-| 404  | `invalid_request_error` | `model_not_found`           | Unknown model in a valid request     |
-| 413  | `invalid_request_error` | `request_too_large`         | Request byte limit exceeded          |
-| 415  | `invalid_request_error` | `unsupported_media_type`    | Unsupported media, charset, encoding |
-| 429  | `rate_limit_error`      | `upstream_rate_limited`     | Adapter reports a rate limit         |
-| 500  | `server_error`          | `internal_error`            | Unexpected exception                 |
-| 502  | `server_error`          | `upstream_error`            | Adapter reports provider failure     |
-| 502  | `server_error`          | `invalid_provider_response` | Invalid or oversized adapter output  |
-| 503  | `server_error`          | `upstream_unavailable`      | Adapter reports unavailability       |
-| 503  | `server_error`          | `deployment_unavailable`    | Known model has no eligible target   |
-| 503  | `server_error`          | `gateway_busy`              | Local active-call cap reached        |
-| 504  | `server_error`          | `upstream_timeout`          | Adapter timeout or request deadline  |
+| HTTP | Type                    | Code                        | Meaning                                       |
+| ---- | ----------------------- | --------------------------- | --------------------------------------------- |
+| 400  | `invalid_request_error` | `invalid_request`           | Invalid input or malformed JSON               |
+| 401  | `invalid_request_error` | `invalid_api_key`           | Missing or invalid tenant key                 |
+| 403  | `permission_error`      | `permission_denied`         | Authenticated key lacks permission            |
+| 404  | `invalid_request_error` | `model_not_found`           | Unknown model in a valid request              |
+| 404  | `invalid_request_error` | `key_not_found`             | Unknown or cross-tenant `keyId`               |
+| 409  | `invalid_request_error` | `key_conflict`              | Key identifier already exists                 |
+| 409  | `invalid_request_error` | `key_revoked`               | Cannot rotate a revoked key                   |
+| 409  | `invalid_request_error` | `key_limit_exceeded`        | Tenant has reached the 256-key bound          |
+| 413  | `invalid_request_error` | `request_too_large`         | Request byte limit exceeded                   |
+| 415  | `invalid_request_error` | `unsupported_media_type`    | Unsupported media, charset, encoding          |
+| 429  | `rate_limit_error`      | `upstream_rate_limited`     | Adapter reports a rate limit                  |
+| 500  | `server_error`          | `internal_error`            | Unexpected exception or persistence failure   |
+| 502  | `server_error`          | `upstream_error`            | Adapter reports provider failure              |
+| 502  | `server_error`          | `invalid_provider_response` | Invalid or oversized adapter output           |
+| 503  | `server_error`          | `upstream_unavailable`      | Adapter reports unavailability                |
+| 503  | `server_error`          | `deployment_unavailable`    | Known model has no eligible target            |
+| 503  | `server_error`          | `key_lifecycle_unavailable` | Key lifecycle requires `TENANT_KEYS_FILE`     |
+| 503  | `server_error`          | `gateway_busy`              | Local active-call cap or shutdown in progress |
+| 504  | `server_error`          | `upstream_timeout`          | Adapter timeout or request deadline           |
 
 Excluded from this milestone, as later roadmap scope: live providers,
 cost-aware routing, retries and fallback, circuit breaking, health and
-readiness signals, persistent tenant, role, or key storage, key rotation and
-revocation, teams, tenant quotas, provider credentials, telemetry, caching,
-guardrails, benchmarks, resumable streams, multiple choices, tool calls,
-heartbeats, compression, and control-plane or tenant administration. The health
-endpoint and graceful signal shutdown remain available. Throughput and latency
-objectives remain unverified.
+readiness signals, multi-node distributed storage, tenant or role CRUD APIs,
+key listing or read endpoints, teams, tenant quotas, provider credentials,
+telemetry, caching, guardrails, benchmarks, resumable streams, multiple
+choices, tool calls, heartbeats, and compression. The health endpoint and
+graceful signal shutdown remain available. Throughput and latency objectives
+remain unverified.
 
 ## Development
 

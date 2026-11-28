@@ -8,6 +8,15 @@ const cases = [
   ["invalid_api_key", 401, "invalid_request_error", "Invalid API key."],
   ["permission_denied", 403, "permission_error", "Permission denied."],
   ["model_not_found", 404, "invalid_request_error", "Model not found."],
+  ["key_not_found", 404, "invalid_request_error", "Key not found."],
+  ["key_conflict", 409, "invalid_request_error", "Key already exists."],
+  ["key_revoked", 409, "invalid_request_error", "Key is revoked."],
+  [
+    "key_limit_exceeded",
+    409,
+    "invalid_request_error",
+    "Tenant key limit exceeded.",
+  ],
   [
     "request_too_large",
     413,
@@ -34,6 +43,12 @@ const cases = [
     "server_error",
     "No eligible deployment available.",
   ],
+  [
+    "key_lifecycle_unavailable",
+    503,
+    "server_error",
+    "Key lifecycle requires durable storage.",
+  ],
   ["upstream_error", 502, "server_error", "Upstream request failed."],
   [
     "invalid_provider_response",
@@ -52,7 +67,12 @@ test.each(cases)("safe envelope for %s", (code, status, type, message) => {
     error: {
       message,
       type,
-      param: code === "model_not_found" ? "model" : null,
+      param:
+        code === "model_not_found"
+          ? "model"
+          : code === "key_not_found"
+            ? "keyId"
+            : null,
       code,
     },
   });
