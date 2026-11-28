@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 ---
 
 # ADR-0009: Tenant-scoped teams with membership derived from virtual keys

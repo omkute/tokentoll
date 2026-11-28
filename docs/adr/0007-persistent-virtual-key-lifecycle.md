@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 ---
 
 # ADR-0007: Persist virtual-key lifecycle via atomic file snapshots and tenant-scoped RBAC

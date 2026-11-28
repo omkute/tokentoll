@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 ---
 
 # ADR-0008: Protect provider credentials with deployment-owned encrypted storage

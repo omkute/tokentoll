@@ -21,13 +21,15 @@ ADRs record architectural choices that are costly to reverse, non-obvious withou
 
 These decisions are explicitly mandated by `requirements.txt`; the ADRs record their rationale and consequences rather than inventing new choices.
 
-### Proposed decisions requiring approval
+### Accepted decisions
 
 - [ADR-0005: Authenticate with opaque tenant virtual keys](0005-opaque-virtual-keys.md)
 - [ADR-0006: Authorize keys with tenant-scoped roles and a closed permission catalog](0006-tenant-scoped-key-rbac.md)
 - [ADR-0007: Persist virtual-key lifecycle via atomic file snapshots and tenant-scoped RBAC](0007-persistent-virtual-key-lifecycle.md)
 - [ADR-0008: Protect provider credentials with deployment-owned encrypted storage](0008-provider-credential-protection.md)
 - [ADR-0009: Tenant-scoped teams with membership derived from virtual keys](0009-tenant-scoped-teams.md)
+
+These decisions were accepted after their corresponding M6 OpenSpec changes were implemented, reviewed, and archived.
 
 ### Deferred decisions
 

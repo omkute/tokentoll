@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 ---
 
 # ADR-0006: Authorize keys with tenant-scoped roles and a closed permission catalog
