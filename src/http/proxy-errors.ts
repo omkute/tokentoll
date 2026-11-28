@@ -1,4 +1,5 @@
 import { NormalizedProviderError } from "../domain/provider-contracts.js";
+import { CredentialResolutionError } from "../domain/provider-credentials.js";
 import { KeyLifecycleError } from "../domain/tenant-identity.js";
 
 const ERRORS = {
@@ -27,6 +28,11 @@ const ERRORS = {
     "Upstream rate limit exceeded.",
   ],
   upstream_unavailable: [503, "server_error", "Upstream unavailable."],
+  credential_unavailable: [
+    503,
+    "server_error",
+    "Provider credential unavailable.",
+  ],
   deployment_unavailable: [
     503,
     "server_error",
@@ -77,6 +83,8 @@ export class ProxyError extends Error {
 export function normalizeProxyError(error: unknown): ProxyError {
   if (error instanceof ProxyError) return error;
   if (error instanceof KeyLifecycleError) return new ProxyError(error.code);
+  if (error instanceof CredentialResolutionError)
+    return new ProxyError("credential_unavailable");
   if (error instanceof NormalizedProviderError) {
     const codes = {
       invalid_request: "invalid_request",

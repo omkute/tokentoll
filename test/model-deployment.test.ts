@@ -167,6 +167,45 @@ describe("createModelDeployment", () => {
     ).toBe(1);
   });
 
+  test("accepts an optional deployment-owned credential reference", () => {
+    const deployment = createModelDeployment(
+      validDeployment({ credentialId: "cred-primary" }),
+    );
+
+    expect(deployment.credentialId).toBe("cred-primary");
+    expect(Object.isFrozen(deployment)).toBe(true);
+  });
+
+  test("accepts a deployment without a credential reference", () => {
+    expect(
+      createModelDeployment(validDeployment()).credentialId,
+    ).toBeUndefined();
+  });
+
+  test.each([
+    "",
+    "Cred-Primary",
+    "cred_primary",
+    "cred primary",
+    "a".repeat(65),
+    undefined,
+    1,
+  ])("rejects a malformed credential reference: %j", (credentialId) => {
+    expectInvalidDeployment(validDeployment({ credentialId }), [
+      "credentialId",
+    ]);
+  });
+
+  test.each(["apiKey", "credential", "secret", "token"])(
+    "rejects a plaintext credential field named %s",
+    (field) => {
+      expectInvalidDeployment(
+        validDeployment({ [field]: "PLAINTEXT-SENTINEL" }),
+        [field],
+      );
+    },
+  );
+
   test("copies and freezes the deployment and capabilities", () => {
     const capabilities = ["generation"];
     const deployment = createModelDeployment(validDeployment({ capabilities }));

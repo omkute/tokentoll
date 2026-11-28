@@ -1,4 +1,5 @@
 import type { ModelDeployment } from "./model-deployment.js";
+import type { ResolvedProviderCredential } from "./provider-credentials.js";
 import type {
   NormalizedGenerationRequest,
   NormalizedGenerationResponse,
@@ -9,6 +10,7 @@ export interface ProviderInvocation {
   readonly request: NormalizedGenerationRequest;
   readonly deployment: ModelDeployment;
   readonly signal?: AbortSignal;
+  readonly credential?: ResolvedProviderCredential;
 }
 
 export interface ProviderAdapter {

@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 
 import { NormalizedProviderError } from "../src/domain/provider-contracts.js";
+import { CredentialResolutionError } from "../src/domain/provider-credentials.js";
 import { normalizeProxyError, ProxyError } from "../src/http/proxy-errors.js";
 
 const cases = [
@@ -37,6 +38,12 @@ const cases = [
     "Upstream rate limit exceeded.",
   ],
   ["upstream_unavailable", 503, "server_error", "Upstream unavailable."],
+  [
+    "credential_unavailable",
+    503,
+    "server_error",
+    "Provider credential unavailable.",
+  ],
   [
     "deployment_unavailable",
     503,
@@ -112,3 +119,20 @@ test.each([
     new ProxyError("internal_error").body,
   ),
 );
+
+test("credential resolution failures normalize to the fixed 503 envelope", () => {
+  const normalized = normalizeProxyError(new CredentialResolutionError());
+
+  expect(normalized.statusCode).toBe(503);
+  expect(normalized.body).toEqual(
+    new ProxyError("credential_unavailable").body,
+  );
+  expect(normalized.body).toEqual({
+    error: {
+      message: "Provider credential unavailable.",
+      type: "server_error",
+      param: null,
+      code: "credential_unavailable",
+    },
+  });
+});

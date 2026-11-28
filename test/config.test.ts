@@ -194,4 +194,138 @@ describe("loadRuntimeConfig", () => {
       ).toBe(true);
     }
   });
+
+  describe("provider credentials", () => {
+    const masterKey = Buffer.alloc(32, 7).toString("base64url");
+    const validEnvironment = {
+      PROVIDER_CREDENTIALS_FILE: "./data/provider-credentials.json",
+      PROVIDER_CREDENTIALS_MASTER_KEYS: JSON.stringify({ "mk-a": masterKey }),
+      PROVIDER_CREDENTIALS_ACTIVE_MASTER_KEY_ID: "mk-a",
+    } as const;
+
+    test("are disabled when all three variables are absent", () => {
+      expect(loadRuntimeConfig({}).providerCredentials).toBeUndefined();
+    });
+
+    test("loads a valid file path, key ring, and active key", () => {
+      const config = loadRuntimeConfig({
+        ...validEnvironment,
+        PROVIDER_CREDENTIALS_FILE: "  ./data/provider-credentials.json  ",
+        PROVIDER_CREDENTIALS_ACTIVE_MASTER_KEY_ID: "  mk-a  ",
+      });
+
+      expect(config.providerCredentials?.file).toBe(
+        "./data/provider-credentials.json",
+      );
+      expect(config.providerCredentials?.masterKeyRing.activeKeyId).toBe(
+        "mk-a",
+      );
+      expect(
+        config.providerCredentials?.masterKeyRing.keys.get("mk-a"),
+      ).toEqual(Buffer.alloc(32, 7));
+      expect(Object.isFrozen(config.providerCredentials)).toBe(true);
+    });
+
+    test.each([
+      [["PROVIDER_CREDENTIALS_FILE"]],
+      [["PROVIDER_CREDENTIALS_MASTER_KEYS"]],
+      [["PROVIDER_CREDENTIALS_ACTIVE_MASTER_KEY_ID"]],
+      [["PROVIDER_CREDENTIALS_FILE", "PROVIDER_CREDENTIALS_MASTER_KEYS"]],
+      [
+        [
+          "PROVIDER_CREDENTIALS_FILE",
+          "PROVIDER_CREDENTIALS_ACTIVE_MASTER_KEY_ID",
+        ],
+      ],
+      [
+        [
+          "PROVIDER_CREDENTIALS_MASTER_KEYS",
+          "PROVIDER_CREDENTIALS_ACTIVE_MASTER_KEY_ID",
+        ],
+      ],
+    ] as const)("reject partial configuration %j", (variables) => {
+      const environment: Record<string, string> = {};
+      for (const variable of variables) {
+        environment[variable] = validEnvironment[variable];
+      }
+
+      expectInvalid(environment, variables);
+    });
+
+    test("reject invalid master-key JSON", () => {
+      expectInvalid(
+        {
+          ...validEnvironment,
+          PROVIDER_CREDENTIALS_MASTER_KEYS: "{",
+        },
+        ["PROVIDER_CREDENTIALS_MASTER_KEYS"],
+      );
+    });
+
+    test.each([
+      JSON.stringify({ MK_A: masterKey }),
+      JSON.stringify({ "mk-a": Buffer.alloc(16, 1).toString("base64url") }),
+      JSON.stringify({}),
+      JSON.stringify({
+        "mk-a": masterKey,
+        "mk-b": masterKey,
+        "mk-c": masterKey,
+        "mk-d": masterKey,
+        "mk-e": masterKey,
+      }),
+    ])("reject an invalid master-key ring: %s", (masterKeys) => {
+      expectInvalid(
+        {
+          ...validEnvironment,
+          PROVIDER_CREDENTIALS_MASTER_KEYS: masterKeys,
+        },
+        ["PROVIDER_CREDENTIALS_MASTER_KEYS"],
+      );
+    });
+
+    test("rejects an active key absent from the ring", () => {
+      expectInvalid(
+        {
+          ...validEnvironment,
+          PROVIDER_CREDENTIALS_ACTIVE_MASTER_KEY_ID: "mk-missing",
+        },
+        ["PROVIDER_CREDENTIALS_ACTIVE_MASTER_KEY_ID"],
+      );
+    });
+
+    test.each(["", " ", "\t\n", "/tmp/credentials\0.json"])(
+      "rejects an invalid credential file path: %j",
+      (file) => {
+        expectInvalid(
+          { ...validEnvironment, PROVIDER_CREDENTIALS_FILE: file },
+          ["PROVIDER_CREDENTIALS_FILE"],
+        );
+      },
+    );
+
+    test("diagnostics omit key values and file paths", () => {
+      const sentinel = "MASTER-KEY-SENTINEL";
+      const secretPath = "/sentinel-path/credentials.json";
+
+      try {
+        loadRuntimeConfig({
+          ...validEnvironment,
+          PROVIDER_CREDENTIALS_FILE: secretPath,
+          PROVIDER_CREDENTIALS_MASTER_KEYS: JSON.stringify({
+            "mk-a": sentinel,
+          }),
+        });
+        throw new Error("Expected runtime configuration to be rejected");
+      } catch (error) {
+        expect(error).toBeInstanceOf(RuntimeConfigError);
+        const configError = error as RuntimeConfigError;
+        expect(configError.invalidVariables).toEqual([
+          "PROVIDER_CREDENTIALS_MASTER_KEYS",
+        ]);
+        expect(configError.message).not.toContain(sentinel);
+        expect(configError.message).not.toContain(secretPath);
+        expect(configError.message).not.toContain("credentials.json");
+      }
+    });
+  });
 });

@@ -16,6 +16,10 @@ import {
   type TenantContext,
   type TenantRegistry,
 } from "../domain/tenant-identity.js";
+import type {
+  ProviderCredentialStore,
+  ResolvedProviderCredential,
+} from "../domain/provider-credentials.js";
 import {
   mapChatUsage,
   createStreamControl,
@@ -143,6 +147,7 @@ export function registerChatCompletions(
   app: FastifyInstance,
   router: DeploymentRouter,
   tenantRegistry: TenantRegistry,
+  credentialStore?: ProviderCredentialStore,
   requestTimeoutMs?: number,
 ): void {
   const deadlineMs = requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
@@ -247,6 +252,21 @@ export function registerChatCompletions(
         const streamOperation = parsed.stream ? adapter.stream : undefined;
         if (parsed.stream && streamOperation === undefined)
           throw new ProxyError("deployment_unavailable");
+
+        // Resolve the deployment-owned credential lazily: after selection so
+        // only the chosen deployment decrypts, and before admission so a
+        // failure consumes no permit and commits no SSE frame.
+        let credential: ResolvedProviderCredential | undefined;
+        if (deployment.credentialId !== undefined) {
+          try {
+            credential = credentialStore?.resolve(deployment.credentialId);
+          } catch {
+            throw new ProxyError("credential_unavailable");
+          }
+          if (credential === undefined)
+            throw new ProxyError("credential_unavailable");
+        }
+
         // Once closing begins, new streaming requests are refused before
         // admission so they can never outlive the preClose abort loop.
         // Non-streaming requests keep draining through shutdown.
@@ -260,6 +280,7 @@ export function registerChatCompletions(
               response = await adapter.generate({
                 request: parsed.request,
                 deployment,
+                ...(credential !== undefined ? { credential } : {}),
               });
             } catch (error) {
               throw error instanceof NormalizedProviderError
@@ -299,6 +320,7 @@ export function registerChatCompletions(
                 request: parsed.request,
                 deployment,
                 signal: control.signal,
+                ...(credential !== undefined ? { credential } : {}),
               }),
               control,
               parsed.includeUsage,

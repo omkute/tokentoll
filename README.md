@@ -95,14 +95,17 @@ curl http://127.0.0.1:3000/health
 
 ### Runtime configuration
 
-| Variable             | Default              | Valid values                                                                                 |
-| -------------------- | -------------------- | -------------------------------------------------------------------------------------------- |
-| `HOST`               | `0.0.0.0`            | A non-empty string after whitespace trimming                                                 |
-| `PORT`               | `3000`               | A decimal integer from `1` through `65535`                                                   |
-| `SHUTDOWN_GRACE_MS`  | `10000`              | A decimal integer from `1` through `60000` ms                                                |
-| `REQUEST_TIMEOUT_MS` | `30000`              | A decimal integer from `1` through `300000` ms                                               |
-| `TENANT_KEYS_FILE`   | optional (in-memory) | A non-empty filesystem path (after trimming, without NUL bytes) to a JSON registry file      |
-| `TENANT_KEYS`        | required if no file  | A strict JSON tenant, role, and virtual-key registry (used in memory or to bootstrap a file) |
+| Variable                                    | Default              | Valid values                                                                                                 |
+| ------------------------------------------- | -------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `HOST`                                      | `0.0.0.0`            | A non-empty string after whitespace trimming                                                                 |
+| `PORT`                                      | `3000`               | A decimal integer from `1` through `65535`                                                                   |
+| `SHUTDOWN_GRACE_MS`                         | `10000`              | A decimal integer from `1` through `60000` ms                                                                |
+| `REQUEST_TIMEOUT_MS`                        | `30000`              | A decimal integer from `1` through `300000` ms                                                               |
+| `TENANT_KEYS_FILE`                          | optional (in-memory) | A non-empty filesystem path (after trimming, without NUL bytes) to a JSON registry file                      |
+| `TENANT_KEYS`                               | required if no file  | A strict JSON tenant, role, and virtual-key registry (used in memory or to bootstrap a file)                 |
+| `PROVIDER_CREDENTIALS_FILE`                 | optional             | A non-empty filesystem path (after trimming, without NUL bytes) to a versioned encrypted credential envelope |
+| `PROVIDER_CREDENTIALS_MASTER_KEYS`          | optional (with file) | A JSON object of 1–4 key IDs mapped to base64url 256-bit master keys                                         |
+| `PROVIDER_CREDENTIALS_ACTIVE_MASTER_KEY_ID` | optional (with file) | The key ID used for new encryptions; must be present in the ring                                             |
 
 When `TENANT_KEYS_FILE` is set and points to an existing file, startup loads and
 validates that file and ignores `TENANT_KEYS`. When `TENANT_KEYS_FILE` is set
@@ -313,6 +316,81 @@ HTTP 503 `key_lifecycle_unavailable` before body parsing or mutation.
    `TENANT_KEYS`. Rolling back to a pre-RBAC binary additionally requires
    removing the `roles` fields from tenants and keys.
 
+## Provider credentials
+
+Provider credentials are gateway- and deployment-owned control-plane secrets. They
+are stored in a separate encrypted file configured by `PROVIDER_CREDENTIALS_FILE`
+and referenced by a deployment's optional `credentialId`. They are never
+tenant-scoped, client-supplied, or available over HTTP.
+
+### Configuration
+
+All three `PROVIDER_CREDENTIALS_*` variables must be absent together or present
+together. The master-key value is a JSON object of 1–4 key IDs mapped to
+base64url 256-bit keys; the active ID must be a member of that ring. Startup
+validates the credential file before opening the HTTP listener and fails closed
+with a non-zero exit status on any missing, malformed, over-bound, or
+unreferenceable store.
+
+Generate a 256-bit master key:
+
+```sh
+node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"
+```
+
+### Provisioning
+
+Plaintext is accepted only through standard input, never command-line arguments
+or environment values. Writes are atomic with mode `0600`.
+
+```sh
+printf '%s' "$PROVIDER_SECRET" | bun run credential:encrypt -- --id cred-primary
+```
+
+The command prints only the credential ID. Re-running it with the same ID
+replaces the stored secret. The credential file must contain 1–256 credentials,
+each secret 1–4096 UTF-8 bytes with no NUL, CR, LF, or surrounding whitespace.
+
+### Verification
+
+```sh
+bun run credential:verify
+```
+
+The command authenticates every record and prints only a count, such as
+`verified 2 credentials`. It reports a value-free failure if any record cannot
+be authenticated.
+
+### Credential-value rotation
+
+Re-run `credential:encrypt` with the same ID and the new secret, run
+`credential:verify`, and restart the gateway. The previous ciphertext is
+replaced atomically.
+
+### Master-key rotation
+
+1. Add the new key to `PROVIDER_CREDENTIALS_MASTER_KEYS` and make it active.
+2. Restart so the ring is loaded.
+3. Run `bun run credential:rewrap` to re-encrypt every record under the active
+   key with a fresh IV.
+4. Remove the old key from the ring.
+5. Restart.
+
+If rewrap has not completed, keep the old key in the ring so startup remains
+valid. Keep 1–4 keys in the ring at all times.
+
+### Restart and rollback
+
+Credentials are loaded once at startup; provisioning and rewrap are offline
+operations, so a restart is required after any change. To roll back, remove
+`credentialId` from deployments, unset the three credential variables, and
+restart. The encrypted file contains no plaintext and may remain on disk.
+
+### Exclusions
+
+There are no HTTP credential administration endpoints. Credential provisioning,
+verification, and rewrap are offline commands only.
+
 ## Mock chat completions
 
 `POST /v1/chat/completions` accepts the following strict subset and requires a
@@ -515,9 +593,9 @@ the SSE error frame after a streaming response has committed.
 Excluded from this milestone, as later roadmap scope: live providers,
 cost-aware routing, retries and fallback, circuit breaking, health and
 readiness signals, multi-node distributed storage, tenant or role CRUD APIs,
-key listing or read endpoints, teams, tenant quotas, provider credentials,
-telemetry, caching, guardrails, benchmarks, resumable streams, multiple
-choices, tool calls, heartbeats, and compression. The health endpoint and
+key listing or read endpoints, teams, tenant quotas, telemetry, caching,
+guardrails, benchmarks, resumable streams, multiple choices, tool calls,
+heartbeats, and compression. The health endpoint and
 graceful signal shutdown remain available. Throughput and latency objectives
 remain unverified.
 

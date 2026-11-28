@@ -105,4 +105,64 @@ describe("createDeploymentCatalog", () => {
       ["fallback"],
     );
   });
+
+  test("accepts a deployment credential reference that the store resolves", () => {
+    const catalog = createDeploymentCatalog({
+      deployments: [
+        { ...(deployment("first") as object), credentialId: "cred-primary" },
+      ],
+      adapters: new Map([["mock", adapter()]]),
+      credentials: {
+        has: (credentialId: string) => credentialId === "cred-primary",
+      },
+    });
+
+    expect(catalog.deployments[0]?.credentialId).toBe("cred-primary");
+  });
+
+  test("accepts a deployment without a credential reference", () => {
+    const catalog = createDeploymentCatalog({
+      deployments: [deployment("first")],
+      adapters: new Map([["mock", adapter()]]),
+      credentials: { has: () => true },
+    });
+
+    expect(catalog.deployments[0]?.credentialId).toBeUndefined();
+  });
+
+  test("rejects a credential reference unknown to the store", () => {
+    expectInvalid(
+      {
+        deployments: [
+          { ...(deployment("first") as object), credentialId: "cred-missing" },
+        ],
+        adapters: new Map([["mock", adapter()]]),
+        credentials: { has: () => false },
+      },
+      ["deployments[0].credentialId"],
+    );
+  });
+
+  test("rejects a credential reference without a credential store", () => {
+    expectInvalid(
+      {
+        deployments: [
+          { ...(deployment("first") as object), credentialId: "cred-primary" },
+        ],
+        adapters: new Map([["mock", adapter()]]),
+      },
+      ["deployments[0].credentialId"],
+    );
+  });
+
+  test("rejects an invalid credential resolver", () => {
+    expectInvalid(
+      {
+        deployments: [deployment("first")],
+        adapters: new Map([["mock", adapter()]]),
+        credentials: {},
+      },
+      ["credentials"],
+    );
+  });
 });

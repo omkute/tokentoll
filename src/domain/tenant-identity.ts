@@ -4,8 +4,8 @@ import {
   timingSafeEqual,
 } from "node:crypto";
 import * as fs from "node:fs/promises";
-import * as path from "node:path";
 
+import { writeJsonFileAtomic } from "./json-file-storage.js";
 import { DomainValidationError } from "./validation.js";
 
 export const TENANT_KEYS_VARIABLE = "TENANT_KEYS";
@@ -859,54 +859,16 @@ export function createTenantRegistry(
   });
 }
 
-async function syncDirectoryBestEffort(directory: string): Promise<void> {
-  let dirHandle: fs.FileHandle | undefined;
-  try {
-    dirHandle = await fs.open(directory, "r");
-    await dirHandle.sync();
-  } catch {
-    // Directory fsync is unsupported on some platforms/filesystems (e.g., EINVAL/ENOTSUP/EISDIR/EPERM).
-  } finally {
-    await dirHandle?.close().catch(() => undefined);
-  }
-}
-
 export async function writeTenantRegistryFile(
   filePath: string,
   tenants: readonly TenantRecord[],
   randomBytes: (size: number) => Buffer = secureRandomBytes,
 ): Promise<void> {
-  const directory = path.dirname(filePath);
-  const baseName = path.basename(filePath);
-  const tempPath = path.join(
-    directory,
-    `.${baseName}.${randomBytes(8).toString("hex")}.tmp`,
+  await writeJsonFileAtomic(
+    filePath,
+    `${JSON.stringify({ tenants }, null, 2)}\n`,
+    randomBytes,
   );
-  const payload = `${JSON.stringify({ tenants }, null, 2)}\n`;
-
-  let handle: fs.FileHandle | undefined;
-  let renamed = false;
-  try {
-    handle = await fs.open(tempPath, "wx", 0o600);
-    await handle.writeFile(payload, "utf8");
-    await handle.chmod(0o600);
-    await handle.sync();
-    await handle.close();
-    handle = undefined;
-
-    await fs.chmod(tempPath, 0o600);
-    await fs.rename(tempPath, filePath);
-    renamed = true;
-  } finally {
-    if (handle !== undefined) {
-      await handle.close().catch(() => undefined);
-    }
-    if (!renamed) {
-      await fs.rm(tempPath, { force: true }).catch(() => undefined);
-    }
-  }
-
-  await syncDirectoryBestEffort(directory);
 }
 
 function parseAndCreateTenantRegistry(

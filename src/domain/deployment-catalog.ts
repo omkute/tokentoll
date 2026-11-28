@@ -5,12 +5,16 @@ import {
 import type { ProviderAdapter } from "./provider-adapter.js";
 import { DomainValidationError } from "./validation.js";
 
+export interface CredentialReferenceResolver {
+  has(credentialId: string): boolean;
+}
+
 export interface DeploymentCatalog {
   readonly deployments: readonly ModelDeployment[];
   readonly adapters: ReadonlyMap<string, ProviderAdapter>;
 }
 
-const CATALOG_KEYS = new Set(["deployments", "adapters"]);
+const CATALOG_KEYS = new Set(["deployments", "adapters", "credentials"]);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -30,6 +34,15 @@ export function createDeploymentCatalog(input: unknown): DeploymentCatalog {
   }
   if (!(input.adapters instanceof Map)) {
     invalidPaths.push("adapters");
+  }
+  if (
+    input.credentials !== undefined &&
+    (typeof input.credentials !== "object" ||
+      input.credentials === null ||
+      typeof (input.credentials as CredentialReferenceResolver).has !==
+        "function")
+  ) {
+    invalidPaths.push("credentials");
   }
   if (invalidPaths.length > 0) {
     throw new DomainValidationError(invalidPaths);
@@ -60,6 +73,17 @@ export function createDeploymentCatalog(input: unknown): DeploymentCatalog {
   deployments.forEach((deployment, index) => {
     if (adapters.get(deployment.adapterId) === undefined) {
       throw new DomainValidationError([`deployments[${index}].adapterId`]);
+    }
+  });
+
+  const credentials = input.credentials as
+    CredentialReferenceResolver | undefined;
+  deployments.forEach((deployment, index) => {
+    if (
+      deployment.credentialId !== undefined &&
+      (credentials === undefined || !credentials.has(deployment.credentialId))
+    ) {
+      throw new DomainValidationError([`deployments[${index}].credentialId`]);
     }
   });
 

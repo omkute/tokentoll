@@ -2,6 +2,8 @@ import { DomainValidationError } from "./validation.js";
 
 export type ModelCapability = "generation" | "streaming";
 
+export const CREDENTIAL_ID_PATTERN = /^[a-z0-9-]{1,64}$/;
+
 export interface TokenPrices {
   readonly currency: string;
   readonly unit: "micros_per_million_tokens";
@@ -18,6 +20,7 @@ export interface ModelDeployment {
   readonly contextWindowTokens: number;
   readonly prices: TokenPrices;
   readonly enabled: boolean;
+  readonly credentialId?: string;
 }
 
 const DEPLOYMENT_KEYS = new Set([
@@ -28,6 +31,7 @@ const DEPLOYMENT_KEYS = new Set([
   "contextWindowTokens",
   "prices",
   "enabled",
+  "credentialId",
 ]);
 const PRICE_KEYS = new Set([
   "currency",
@@ -175,6 +179,18 @@ export function createModelDeployment(input: unknown): ModelDeployment {
     invalidPaths.push("enabled");
   }
 
+  let credentialId: string | undefined;
+  if (Object.hasOwn(input, "credentialId")) {
+    if (
+      typeof input.credentialId !== "string" ||
+      !CREDENTIAL_ID_PATTERN.test(input.credentialId)
+    ) {
+      invalidPaths.push("credentialId");
+    } else {
+      credentialId = input.credentialId;
+    }
+  }
+
   const prices = createPrices(input.prices, invalidPaths);
   if (invalidPaths.length > 0) {
     throw new DomainValidationError(invalidPaths);
@@ -188,5 +204,6 @@ export function createModelDeployment(input: unknown): ModelDeployment {
     contextWindowTokens: contextWindowTokens as number,
     prices: prices as TokenPrices,
     enabled: enabled as boolean,
+    ...(credentialId !== undefined ? { credentialId } : {}),
   });
 }

@@ -26,13 +26,13 @@ These decisions are explicitly mandated by `requirements.txt`; the ADRs record t
 - [ADR-0005: Authenticate with opaque tenant virtual keys](0005-opaque-virtual-keys.md)
 - [ADR-0006: Authorize keys with tenant-scoped roles and a closed permission catalog](0006-tenant-scoped-key-rbac.md)
 - [ADR-0007: Persist virtual-key lifecycle via atomic file snapshots and tenant-scoped RBAC](0007-persistent-virtual-key-lifecycle.md)
+- [ADR-0008: Protect provider credentials with deployment-owned encrypted storage](0008-provider-credential-protection.md)
 
 ### Deferred decisions
 
 - Exact OpenAI-compatible endpoints and fields.
 - Multi-node persistence ownership and technology, including whether PostgreSQL has a role.
 - Deployment platform and topology.
-- Provider credential storage and authenticated encryption.
 - Telemetry transport, storage, delivery guarantees, and reconciliation.
 - Routing tie-breakers, retry/fallback idempotency, and circuit thresholds.
 - Redis topology, rate-limit semantics, and cache safety/invalidation.

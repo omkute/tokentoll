@@ -10,6 +10,7 @@ import {
   type NormalizedStreamEvent,
 } from "../src/domain/provider-contracts.js";
 import { createModelDeployment } from "../src/domain/model-deployment.js";
+import { ResolvedProviderCredential } from "../src/domain/provider-credentials.js";
 
 const response = createGenerationResponse({
   content: "hello",
@@ -70,6 +71,15 @@ test("an adapter implementing generate and stream satisfies the interface", asyn
     "usage",
     "completed",
   ]);
+});
+
+test("an invocation accepts an optional resolved credential handle", () => {
+  const credential = new ResolvedProviderCredential("adapter-secret");
+  const withCredential: ProviderInvocation = { ...invocation, credential };
+
+  expect(invocation.credential).toBeUndefined();
+  expect(withCredential.credential?.reveal()).toBe("adapter-secret");
+  expect(JSON.stringify(withCredential)).not.toContain("adapter-secret");
 });
 
 test("an invocation accepts an optional cancellation signal", async () => {

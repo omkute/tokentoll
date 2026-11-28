@@ -16,6 +16,9 @@
     "build": "tsc -p tsconfig.build.json",
     "start": "node dist/server.js",
     "key:generate": "bun src/cli/generate-key.ts",
+    "credential:encrypt": "bun src/cli/credential-encrypt.ts",
+    "credential:rewrap": "bun src/cli/credential-rewrap.ts",
+    "credential:verify": "bun src/cli/credential-verify.ts",
     "check": "bun run format:check && bun run lint && bun run typecheck && bun run test"
   },
   "dependencies": {

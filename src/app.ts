@@ -3,6 +3,7 @@ import { createDeploymentCatalog } from "./domain/deployment-catalog.js";
 import { createDeploymentRouter } from "./domain/deployment-eligibility.js";
 import type { ModelDeployment } from "./domain/model-deployment.js";
 import type { ProviderAdapter } from "./domain/provider-adapter.js";
+import type { ProviderCredentialStore } from "./domain/provider-credentials.js";
 import type { TenantRegistry } from "./domain/tenant-identity.js";
 import { registerChatCompletions } from "./http/chat-completions.js";
 import { registerKeys } from "./http/keys.js";
@@ -12,6 +13,8 @@ export interface CreateAppOptions {
   readonly tenantRegistry: TenantRegistry;
   readonly adapter?: ProviderAdapter;
   readonly deployments?: readonly ModelDeployment[];
+  readonly adapters?: ReadonlyMap<string, ProviderAdapter>;
+  readonly credentialStore?: ProviderCredentialStore;
   readonly requestTimeoutMs?: number;
 }
 
@@ -20,10 +23,19 @@ export function createApp(options: CreateAppOptions): FastifyInstance {
   app.decorateRequest("tenantContext", null);
   app.decorateRequest("authorizationDecision", null);
   const mock = createMockChat();
+  const adapters = new Map<string, ProviderAdapter>([
+    ["mock", options.adapter ?? mock.adapter],
+  ]);
+  for (const [adapterId, adapter] of options.adapters ?? []) {
+    adapters.set(adapterId, adapter);
+  }
   const router = createDeploymentRouter(
     createDeploymentCatalog({
       deployments: options.deployments ?? [mock.deployment],
-      adapters: new Map([["mock", options.adapter ?? mock.adapter]]),
+      adapters,
+      ...(options.credentialStore !== undefined
+        ? { credentials: options.credentialStore }
+        : {}),
     }),
   );
 
@@ -32,6 +44,7 @@ export function createApp(options: CreateAppOptions): FastifyInstance {
     app,
     router,
     options.tenantRegistry,
+    options.credentialStore,
     options.requestTimeoutMs,
   );
   registerKeys(app, options.tenantRegistry);

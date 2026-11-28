@@ -10,6 +10,10 @@ import {
   initializeTenantRegistry,
   TenantRegistryConfigError,
 } from "./domain/tenant-identity.js";
+import {
+  initializeProviderCredentialStore,
+  ProviderCredentialConfigError,
+} from "./domain/provider-credentials.js";
 
 type ScheduleTimeout = (callback: () => void, delayMs: number) => unknown;
 type CancelTimeout = (handle: unknown) => void;
@@ -114,9 +118,17 @@ export async function startServer(
     tenantKeys: environment.TENANT_KEYS,
     tenantKeysFile: config.tenantKeysFile,
   });
+  const credentialStore =
+    config.providerCredentials === undefined
+      ? undefined
+      : await initializeProviderCredentialStore({
+          filePath: config.providerCredentials.file,
+          masterKeyRing: config.providerCredentials.masterKeyRing,
+        });
   const app = createApp({
     requestTimeoutMs: config.requestTimeoutMs,
     tenantRegistry,
+    ...(credentialStore !== undefined ? { credentialStore } : {}),
   });
 
   try {
@@ -137,7 +149,8 @@ async function main(): Promise<void> {
   } catch (error) {
     if (
       error instanceof RuntimeConfigError ||
-      error instanceof TenantRegistryConfigError
+      error instanceof TenantRegistryConfigError ||
+      error instanceof ProviderCredentialConfigError
     ) {
       console.error(error.message);
     } else {
