@@ -18,6 +18,21 @@ const cases = [
     "invalid_request_error",
     "Tenant key limit exceeded.",
   ],
+  ["team_not_found", 404, "invalid_request_error", "Team not found."],
+  ["team_conflict", 409, "invalid_request_error", "Team already exists."],
+  ["team_not_empty", 409, "invalid_request_error", "Team is not empty."],
+  [
+    "team_limit_exceeded",
+    409,
+    "invalid_request_error",
+    "Tenant team limit exceeded.",
+  ],
+  [
+    "team_lifecycle_unavailable",
+    503,
+    "server_error",
+    "Team lifecycle requires durable storage.",
+  ],
   [
     "request_too_large",
     413,
@@ -79,7 +94,9 @@ test.each(cases)("safe envelope for %s", (code, status, type, message) => {
           ? "model"
           : code === "key_not_found"
             ? "keyId"
-            : null,
+            : code === "team_not_found"
+              ? "teamId"
+              : null,
       code,
     },
   });

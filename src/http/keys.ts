@@ -8,7 +8,7 @@ import {
 import { normalizeProxyError, ProxyError } from "./proxy-errors.js";
 
 export const KEYS_BODY_LIMIT = 4_096;
-const CREATE_KEY_REQUEST_KEYS = new Set(["roles", "id"]);
+const CREATE_KEY_REQUEST_KEYS = new Set(["roles", "id", "teamId"]);
 const IDENTIFIER_PATTERN = /^[a-z0-9-]{1,32}$/;
 const JSON_CONTENT_TYPE_PATTERN =
   /^application\/json(?:\s*;\s*charset\s*=\s*(?:"utf-8"|utf-8))?\s*$/i;
@@ -70,10 +70,25 @@ export function parseCreateKeyRequest(
     id = input.id;
   }
 
+  let teamId: string | null | undefined;
+  if (Object.hasOwn(input, "teamId")) {
+    if (input.teamId === null) {
+      teamId = null;
+    } else if (
+      typeof input.teamId !== "string" ||
+      !IDENTIFIER_PATTERN.test(input.teamId)
+    ) {
+      throw new ProxyError("invalid_request");
+    } else {
+      teamId = input.teamId;
+    }
+  }
+
   return Object.freeze({
     tenantId,
     roles: Object.freeze(roles),
     ...(id !== undefined ? { id } : {}),
+    ...(teamId !== undefined ? { teamId } : {}),
   });
 }
 

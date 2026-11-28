@@ -9,6 +9,14 @@ const ERRORS = {
   model_not_found: [404, "invalid_request_error", "Model not found."],
   key_not_found: [404, "invalid_request_error", "Key not found."],
   key_conflict: [409, "invalid_request_error", "Key already exists."],
+  team_not_found: [404, "invalid_request_error", "Team not found."],
+  team_conflict: [409, "invalid_request_error", "Team already exists."],
+  team_not_empty: [409, "invalid_request_error", "Team is not empty."],
+  team_limit_exceeded: [
+    409,
+    "invalid_request_error",
+    "Tenant team limit exceeded.",
+  ],
   key_revoked: [409, "invalid_request_error", "Key is revoked."],
   key_limit_exceeded: [
     409,
@@ -43,6 +51,11 @@ const ERRORS = {
     "server_error",
     "Key lifecycle requires durable storage.",
   ],
+  team_lifecycle_unavailable: [
+    503,
+    "server_error",
+    "Team lifecycle requires durable storage.",
+  ],
   upstream_error: [502, "server_error", "Upstream request failed."],
   invalid_provider_response: [
     502,
@@ -73,7 +86,9 @@ export class ProxyError extends Error {
             ? "model"
             : code === "key_not_found"
               ? "keyId"
-              : null,
+              : code === "team_not_found"
+                ? "teamId"
+                : null,
         code,
       }),
     });

@@ -187,7 +187,7 @@ Registry and RBAC rules:
   explicit boolean `enabled` fact, and a non-empty array of unique permissions
   from the closed permission catalog.
 - **Permission catalog**: the fixed catalog in this slice contains
-  `chat.completions.create` and `keys.manage`. Unknown permissions, including
+  `chat.completions.create`, `keys.manage`, and `teams.manage`. Unknown permissions, including
   `*`, are rejected at startup.
 - **Keys and role assignments**: unique key `id` matching `^[a-z0-9-]{1,32}$`
   across the whole registry, unique 64-character lowercase hex SHA-256 `hash`,
@@ -290,6 +290,52 @@ HTTP 503 `key_lifecycle_unavailable` before body parsing or mutation.
   During graceful shutdown (`SIGINT`/`SIGTERM`), the gateway refuses new key
   mutations with HTTP 503 `gateway_busy` and waits for any active persistence
   write to complete within `SHUTDOWN_GRACE_MS`.
+
+#### Teams
+
+A tenant may define up to 64 teams. Teams are stored as an optional `teams`
+array on each tenant in the same `TENANT_KEYS_FILE` document, and a key may carry
+an optional `teamId` referencing a team in its own tenant. Membership is derived
+from the authenticated key record; data-plane requests cannot establish team scope.
+
+Team administration requires a virtual key whose enabled roles grant
+`teams.manage`. Endpoints:
+
+- `GET /v1/teams` — list the caller's tenant's teams.
+- `POST /v1/teams` — create a team (`{"name": "...", "id"?: "..."}`).
+- `PATCH /v1/teams/:teamId` — rename a team (`{"name": "..."}`).
+- `DELETE /v1/teams/:teamId` — delete an empty team (409 `team_not_empty`
+  otherwise).
+- `POST /v1/keys/:keyId/team` — assign or unassign a key's team
+  (`{"teamId": "<id>" | null}`).
+- `POST /v1/keys` accepts an optional `teamId`.
+
+Team identifiers match `^[a-z0-9-]{1,32}$`, names are non-blank and at most 128
+characters, and `enabled` is an explicit boolean. Duplicate IDs, unknown fields,
+and cross-tenant references are rejected at startup and mutation time. Requests
+are limited to 4,096 UTF-8 bytes and require `application/json`.
+
+Team mutations require `TENANT_KEYS_FILE` and return 503
+`team_lifecycle_unavailable` otherwise. They reuse the atomic write, serialized
+mutation queue, snapshot swap, and graceful-shutdown drain of virtual-key
+lifecycle mutations.
+
+Registry shape addition:
+
+```json
+{
+  "teams": [{ "id": "team-platform", "name": "Platform", "enabled": true }],
+  "keys": [
+    {
+      "id": "key-0123456789abcdef",
+      "hash": "<64 lowercase hex characters>",
+      "enabled": true,
+      "roles": ["chat-user"],
+      "teamId": "team-platform"
+    }
+  ]
+}
+```
 
 #### Bootstrap, migration, and rollback
 

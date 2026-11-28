@@ -7,6 +7,7 @@ import type { ProviderCredentialStore } from "./domain/provider-credentials.js";
 import type { TenantRegistry } from "./domain/tenant-identity.js";
 import { registerChatCompletions } from "./http/chat-completions.js";
 import { registerKeys } from "./http/keys.js";
+import { registerTeams } from "./http/teams.js";
 import { createMockChat } from "./mock-chat.js";
 
 export interface CreateAppOptions {
@@ -48,6 +49,7 @@ export function createApp(options: CreateAppOptions): FastifyInstance {
     options.requestTimeoutMs,
   );
   registerKeys(app, options.tenantRegistry);
+  registerTeams(app, options.tenantRegistry);
 
   return app;
 }

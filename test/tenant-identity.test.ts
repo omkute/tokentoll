@@ -123,6 +123,7 @@ describe("createTenantRegistry", () => {
             roles: ["chat-user"],
           },
         ],
+        teams: [],
       },
     ]);
     expect(Object.isFrozen(registry)).toBe(true);
@@ -843,6 +844,7 @@ describe("authorize and permission evaluation", () => {
     expect(PERMISSION_CATALOG).toEqual([
       "chat.completions.create",
       "keys.manage",
+      "teams.manage",
     ]);
     expect(Object.isFrozen(PERMISSION_CATALOG)).toBe(true);
   });

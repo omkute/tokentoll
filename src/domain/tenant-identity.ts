@@ -13,12 +13,15 @@ export const TENANT_KEYS_FILE_VARIABLE = "TENANT_KEYS_FILE";
 export const PERMISSION_CHAT_COMPLETIONS_CREATE =
   "chat.completions.create" as const;
 export const PERMISSION_KEYS_MANAGE = "keys.manage" as const;
+export const PERMISSION_TEAMS_MANAGE = "teams.manage" as const;
 export const PERMISSION_CATALOG = Object.freeze([
   PERMISSION_CHAT_COMPLETIONS_CREATE,
   PERMISSION_KEYS_MANAGE,
+  PERMISSION_TEAMS_MANAGE,
 ] as const);
 export const MAX_KEYS_PER_TENANT = 256;
 export const MAX_ROLES_PER_KEY = 16;
+export const MAX_TEAMS_PER_TENANT = 64;
 
 export type Permission = (typeof PERMISSION_CATALOG)[number];
 export type AuthorizationReason =
@@ -40,22 +43,38 @@ export interface TenantRole {
 }
 
 const TENANT_DOCUMENT_KEYS = new Set(["tenants"]);
-const TENANT_KEYS = new Set(["id", "name", "enabled", "roles", "keys"]);
+const TENANT_KEYS = new Set([
+  "id",
+  "name",
+  "enabled",
+  "roles",
+  "keys",
+  "teams",
+]);
 const ROLE_KEYS = new Set(["id", "enabled", "permissions"]);
-const KEY_KEYS = new Set(["id", "hash", "enabled", "roles"]);
+const KEY_KEYS = new Set(["id", "hash", "enabled", "roles", "teamId"]);
+const TEAM_KEYS = new Set(["id", "name", "enabled"]);
 const KEY_ID_PATTERN = /^[a-z0-9-]{1,32}$/;
 const ROLE_ID_PATTERN = /^[a-z0-9-]{1,32}$/;
+const TEAM_ID_PATTERN = /^[a-z0-9-]{1,32}$/;
 const KEY_SECRET_PATTERN = /^[A-Za-z0-9_-]{43}$/;
 const KEY_HASH_PATTERN = /^[0-9a-f]{64}$/;
 const AUTHORIZATION_PATTERN = /^Bearer ([A-Za-z0-9_-]+)$/i;
 const DUMMY_HASH = "0".repeat(64);
 const KNOWN_PERMISSIONS = new Set<string>(PERMISSION_CATALOG);
 
+export interface TenantTeam {
+  readonly id: string;
+  readonly name: string;
+  readonly enabled: boolean;
+}
+
 export interface TenantVirtualKey {
   readonly id: string;
   readonly hash: string;
   readonly enabled: boolean;
   readonly roles: readonly string[];
+  readonly teamId?: string;
 }
 
 export interface TenantRecord {
@@ -64,11 +83,13 @@ export interface TenantRecord {
   readonly enabled: boolean;
   readonly roles: readonly TenantRole[];
   readonly keys: readonly TenantVirtualKey[];
+  readonly teams?: readonly TenantTeam[];
 }
 
 export interface TenantContext {
   readonly tenantId: string;
   readonly keyId: string;
+  readonly teamId?: string;
 }
 
 export type KeyLifecycleErrorCode =
@@ -78,6 +99,11 @@ export type KeyLifecycleErrorCode =
   | "key_revoked"
   | "key_limit_exceeded"
   | "key_lifecycle_unavailable"
+  | "team_not_found"
+  | "team_conflict"
+  | "team_not_empty"
+  | "team_limit_exceeded"
+  | "team_lifecycle_unavailable"
   | "gateway_busy"
   | "internal_error";
 
@@ -95,6 +121,7 @@ export interface CreateVirtualKeyInput {
   readonly tenantId: string;
   readonly roles: readonly string[];
   readonly id?: string;
+  readonly teamId?: string | null;
 }
 
 export interface CreatedVirtualKey {
@@ -127,6 +154,41 @@ export interface RevokedVirtualKey {
   readonly roles: readonly string[];
 }
 
+export interface CreateTeamInput {
+  readonly tenantId: string;
+  readonly name: string;
+  readonly id?: string;
+}
+
+export interface CreatedTeam {
+  readonly id: string;
+  readonly name: string;
+  readonly enabled: true;
+}
+
+export interface UpdateTeamInput {
+  readonly tenantId: string;
+  readonly teamId: string;
+  readonly name: string;
+}
+
+export interface UpdatedTeam {
+  readonly id: string;
+  readonly name: string;
+  readonly enabled: boolean;
+}
+
+export interface DeleteTeamInput {
+  readonly tenantId: string;
+  readonly teamId: string;
+}
+
+export interface AssignKeyTeamInput {
+  readonly tenantId: string;
+  readonly keyId: string;
+  readonly teamId: string | null;
+}
+
 export interface CreateTenantRegistryOptions {
   readonly persist?: (tenants: readonly TenantRecord[]) => Promise<void>;
   readonly randomBytes?: (size: number) => Buffer;
@@ -143,6 +205,13 @@ export interface TenantRegistry {
   createKey(input: CreateVirtualKeyInput): Promise<CreatedVirtualKey>;
   rotateKey(input: RotateVirtualKeyInput): Promise<RotatedVirtualKey>;
   revokeKey(input: RevokeVirtualKeyInput): Promise<RevokedVirtualKey>;
+  createTeam(input: CreateTeamInput): Promise<CreatedTeam>;
+  updateTeam(input: UpdateTeamInput): Promise<UpdatedTeam>;
+  deleteTeam(input: DeleteTeamInput): Promise<void>;
+  assignKeyTeam(input: AssignKeyTeamInput): Promise<{
+    readonly id: string;
+    readonly teamId: string | null;
+  }>;
   close(): Promise<void>;
 }
 
@@ -159,6 +228,7 @@ interface ResolvedKey {
   readonly enabled: boolean;
   readonly tenantEnabled: boolean;
   readonly roleIds: readonly string[];
+  readonly teamId?: string;
 }
 
 export type TenantRegistrySourceVariable =
@@ -268,7 +338,11 @@ function authenticate(
     return undefined;
   }
 
-  return Object.freeze({ tenantId: key.tenantId, keyId: key.keyId });
+  return Object.freeze({
+    tenantId: key.tenantId,
+    keyId: key.keyId,
+    ...(key.teamId !== undefined ? { teamId: key.teamId } : {}),
+  });
 }
 
 const DECISION_ALLOWED: AuthorizationDecision = Object.freeze({
@@ -392,6 +466,14 @@ function buildRegistrySnapshot(input: unknown): RegistrySnapshot {
     ) {
       tenantInvalidPaths.push(`${tenantPath}.keys`);
     }
+    if (candidate.teams !== undefined) {
+      if (
+        !Array.isArray(candidate.teams) ||
+        candidate.teams.length > MAX_TEAMS_PER_TENANT
+      ) {
+        tenantInvalidPaths.push(`${tenantPath}.teams`);
+      }
+    }
     if (tenantInvalidPaths.length > 0) {
       throw new DomainValidationError(tenantInvalidPaths);
     }
@@ -465,6 +547,58 @@ function buildRegistrySnapshot(input: unknown): RegistrySnapshot {
     );
     rolesByTenant.set(tenantId, tenantRoles);
 
+    const teamIds = new Set<string>();
+    const teams: TenantTeam[] = [];
+    if (Array.isArray(candidate.teams)) {
+      (candidate.teams as readonly unknown[]).forEach(
+        (teamCandidate, teamIndex) => {
+          const teamPath = `${tenantPath}.teams[${teamIndex}]`;
+          if (!isRecord(teamCandidate)) {
+            throw new DomainValidationError([teamPath]);
+          }
+
+          const teamInvalidPaths: string[] = [];
+          rejectUnknownKeys(
+            teamCandidate,
+            TEAM_KEYS,
+            teamPath,
+            teamInvalidPaths,
+          );
+          if (
+            typeof teamCandidate.id !== "string" ||
+            !TEAM_ID_PATTERN.test(teamCandidate.id)
+          ) {
+            teamInvalidPaths.push(`${teamPath}.id`);
+          }
+          if (!isNonBlankString(teamCandidate.name)) {
+            teamInvalidPaths.push(`${teamPath}.name`);
+          } else if ((teamCandidate.name as string).length > 128) {
+            teamInvalidPaths.push(`${teamPath}.name`);
+          }
+          if (typeof teamCandidate.enabled !== "boolean") {
+            teamInvalidPaths.push(`${teamPath}.enabled`);
+          }
+          if (teamInvalidPaths.length > 0) {
+            throw new DomainValidationError(teamInvalidPaths);
+          }
+
+          const teamIdValue = teamCandidate.id as string;
+          if (teamIds.has(teamIdValue)) {
+            throw new DomainValidationError([`${teamPath}.id`]);
+          }
+          teamIds.add(teamIdValue);
+
+          teams.push(
+            Object.freeze({
+              id: teamIdValue,
+              name: teamCandidate.name as string,
+              enabled: teamCandidate.enabled as boolean,
+            }),
+          );
+        },
+      );
+    }
+
     const keys: TenantVirtualKey[] = [];
     (candidate.keys as readonly unknown[]).forEach((keyCandidate, keyIndex) => {
       const keyPath = `${tenantPath}.keys[${keyIndex}]`;
@@ -495,6 +629,16 @@ function buildRegistrySnapshot(input: unknown): RegistrySnapshot {
         keyCandidate.roles.length > MAX_ROLES_PER_KEY
       ) {
         keyInvalidPaths.push(`${keyPath}.roles`);
+      }
+      if (Object.hasOwn(keyCandidate, "teamId")) {
+        const teamIdCandidate = keyCandidate.teamId;
+        if (
+          teamIdCandidate !== null &&
+          (typeof teamIdCandidate !== "string" ||
+            !TEAM_ID_PATTERN.test(teamIdCandidate))
+        ) {
+          keyInvalidPaths.push(`${keyPath}.teamId`);
+        }
       }
       if (keyInvalidPaths.length > 0) {
         throw new DomainValidationError(keyInvalidPaths);
@@ -528,11 +672,26 @@ function buildRegistrySnapshot(input: unknown): RegistrySnapshot {
         },
       );
 
+      let teamId: string | undefined;
+      if (Object.hasOwn(keyCandidate, "teamId")) {
+        const candidateTeamId = keyCandidate.teamId;
+        if (candidateTeamId !== null) {
+          if (
+            typeof candidateTeamId !== "string" ||
+            !teamIds.has(candidateTeamId)
+          ) {
+            throw new DomainValidationError([`${keyPath}.teamId`]);
+          }
+          teamId = candidateTeamId;
+        }
+      }
+
       const key = Object.freeze({
         id: keyId,
         hash,
         enabled: keyCandidate.enabled as boolean,
         roles: Object.freeze(assignedRoles),
+        ...(teamId !== undefined ? { teamId } : {}),
       });
       keys.push(key);
       resolvedKeys.set(keyId, {
@@ -542,6 +701,7 @@ function buildRegistrySnapshot(input: unknown): RegistrySnapshot {
         enabled: key.enabled,
         tenantEnabled: candidate.enabled as boolean,
         roleIds: key.roles,
+        ...(key.teamId !== undefined ? { teamId: key.teamId } : {}),
       });
     });
 
@@ -552,6 +712,7 @@ function buildRegistrySnapshot(input: unknown): RegistrySnapshot {
         enabled: candidate.enabled as boolean,
         roles: Object.freeze(roles),
         keys: Object.freeze(keys),
+        teams: Object.freeze(teams),
       }),
     );
   });
@@ -602,9 +763,12 @@ export function createTenantRegistry(
   let closing = false;
   let mutationChain: Promise<void> = Promise.resolve();
 
-  function runSerialized<T>(operation: () => Promise<T>): Promise<T> {
+  function runSerialized<T>(
+    operation: () => Promise<T>,
+    unavailableCode: KeyLifecycleErrorCode = "key_lifecycle_unavailable",
+  ): Promise<T> {
     if (persist === undefined) {
-      return Promise.reject(new KeyLifecycleError("key_lifecycle_unavailable"));
+      return Promise.reject(new KeyLifecycleError(unavailableCode));
     }
     if (closing) {
       return Promise.reject(new KeyLifecycleError("gateway_busy"));
@@ -691,6 +855,20 @@ export function createTenantRegistry(
           throw new KeyLifecycleError("invalid_request");
         }
 
+        let teamId: string | undefined;
+        if (createInput.teamId !== undefined && createInput.teamId !== null) {
+          if (
+            typeof createInput.teamId !== "string" ||
+            !TEAM_ID_PATTERN.test(createInput.teamId) ||
+            !(tenantRecord.teams ?? []).some(
+              (team) => team.id === createInput.teamId,
+            )
+          ) {
+            throw new KeyLifecycleError("invalid_request");
+          }
+          teamId = createInput.teamId;
+        }
+
         const assignedRoles: string[] = [];
         const seenRoles = new Set<string>();
         for (const roleId of createInput.roles) {
@@ -729,6 +907,7 @@ export function createTenantRegistry(
           hash,
           enabled: true,
           roles: frozenRoles,
+          ...(teamId !== undefined ? { teamId } : {}),
         });
 
         const nextTenants = currentSnapshot.tenants.map((tenant) =>
@@ -787,6 +966,9 @@ export function createTenantRegistry(
                           hash,
                           enabled: true,
                           roles: key.roles,
+                          ...(key.teamId !== undefined
+                            ? { teamId: key.teamId }
+                            : {}),
                         })
                       : key,
                   ),
@@ -835,6 +1017,9 @@ export function createTenantRegistry(
                             hash: key.hash,
                             enabled: false,
                             roles: key.roles,
+                            ...(key.teamId !== undefined
+                              ? { teamId: key.teamId }
+                              : {}),
                           })
                         : key,
                     ),
@@ -852,6 +1037,240 @@ export function createTenantRegistry(
           roles: resolved.roleIds,
         });
       }),
+    createTeam: (createInput: CreateTeamInput) =>
+      runSerialized(async () => {
+        if (!isNonBlankString(createInput.tenantId)) {
+          throw new KeyLifecycleError("invalid_request");
+        }
+        if (typeof createInput.name !== "string") {
+          throw new KeyLifecycleError("invalid_request");
+        }
+        if (
+          typeof createInput.name !== "string" ||
+          createInput.name.trim().length === 0 ||
+          createInput.name.length > 128
+        ) {
+          throw new KeyLifecycleError("invalid_request");
+        }
+        if (
+          createInput.id !== undefined &&
+          (typeof createInput.id !== "string" ||
+            !TEAM_ID_PATTERN.test(createInput.id))
+        ) {
+          throw new KeyLifecycleError("invalid_request");
+        }
+
+        const tenantRecord = currentSnapshot.tenants.find(
+          (tenant) => tenant.id === createInput.tenantId,
+        );
+        if (tenantRecord === undefined || !tenantRecord.enabled) {
+          throw new KeyLifecycleError("invalid_request");
+        }
+
+        const teamId =
+          createInput.id ?? `team-${randomBytes(8).toString("hex")}`;
+        if ((tenantRecord.teams ?? []).some((team) => team.id === teamId)) {
+          throw new KeyLifecycleError("team_conflict");
+        }
+        if ((tenantRecord.teams ?? []).length >= MAX_TEAMS_PER_TENANT) {
+          throw new KeyLifecycleError("team_limit_exceeded");
+        }
+
+        const newTeam: TenantTeam = Object.freeze({
+          id: teamId,
+          name: createInput.name,
+          enabled: true,
+        });
+
+        const nextTenants = currentSnapshot.tenants.map((tenant) =>
+          tenant.id === createInput.tenantId
+            ? Object.freeze({
+                ...tenant,
+                teams: Object.freeze([...(tenant.teams ?? []), newTeam]),
+              })
+            : tenant,
+        );
+
+        await commitSnapshot(nextTenants);
+
+        return Object.freeze({
+          id: teamId,
+          name: createInput.name,
+          enabled: true as const,
+        });
+      }, "team_lifecycle_unavailable"),
+    updateTeam: (updateInput: UpdateTeamInput) =>
+      runSerialized(async () => {
+        if (
+          !isNonBlankString(updateInput.tenantId) ||
+          typeof updateInput.teamId !== "string" ||
+          !TEAM_ID_PATTERN.test(updateInput.teamId)
+        ) {
+          throw new KeyLifecycleError("invalid_request");
+        }
+        if (typeof updateInput.name !== "string") {
+          throw new KeyLifecycleError("invalid_request");
+        }
+        if (
+          typeof updateInput.name !== "string" ||
+          updateInput.name.trim().length === 0 ||
+          updateInput.name.length > 128
+        ) {
+          throw new KeyLifecycleError("invalid_request");
+        }
+
+        const tenantRecord = currentSnapshot.tenants.find(
+          (tenant) => tenant.id === updateInput.tenantId,
+        );
+        if (tenantRecord === undefined || !tenantRecord.enabled) {
+          throw new KeyLifecycleError("invalid_request");
+        }
+        const existingTeam = (tenantRecord.teams ?? []).find(
+          (team) => team.id === updateInput.teamId,
+        );
+        if (existingTeam === undefined) {
+          throw new KeyLifecycleError("team_not_found");
+        }
+
+        const nextTenants = currentSnapshot.tenants.map((tenant) =>
+          tenant.id === updateInput.tenantId
+            ? Object.freeze({
+                ...tenant,
+                teams: Object.freeze(
+                  (tenant.teams ?? []).map((team) =>
+                    team.id === updateInput.teamId
+                      ? Object.freeze({
+                          id: team.id,
+                          name: updateInput.name,
+                          enabled: team.enabled,
+                        })
+                      : team,
+                  ),
+                ),
+              })
+            : tenant,
+        );
+
+        await commitSnapshot(nextTenants);
+
+        return Object.freeze({
+          id: updateInput.teamId,
+          name: updateInput.name,
+          enabled: existingTeam.enabled,
+        });
+      }, "team_lifecycle_unavailable"),
+    deleteTeam: (deleteInput: DeleteTeamInput) =>
+      runSerialized(async () => {
+        if (
+          !isNonBlankString(deleteInput.tenantId) ||
+          typeof deleteInput.teamId !== "string" ||
+          !TEAM_ID_PATTERN.test(deleteInput.teamId)
+        ) {
+          throw new KeyLifecycleError("invalid_request");
+        }
+
+        const tenantRecord = currentSnapshot.tenants.find(
+          (tenant) => tenant.id === deleteInput.tenantId,
+        );
+        if (tenantRecord === undefined || !tenantRecord.enabled) {
+          throw new KeyLifecycleError("invalid_request");
+        }
+        const existingTeam = (tenantRecord.teams ?? []).find(
+          (team) => team.id === deleteInput.teamId,
+        );
+        if (existingTeam === undefined) {
+          throw new KeyLifecycleError("team_not_found");
+        }
+
+        const hasMembers = tenantRecord.keys.some(
+          (key) => key.teamId === deleteInput.teamId,
+        );
+        if (hasMembers) {
+          throw new KeyLifecycleError("team_not_empty");
+        }
+
+        const nextTenants = currentSnapshot.tenants.map((tenant) =>
+          tenant.id === deleteInput.tenantId
+            ? Object.freeze({
+                ...tenant,
+                teams: Object.freeze(
+                  (tenant.teams ?? []).filter(
+                    (team) => team.id !== deleteInput.teamId,
+                  ),
+                ),
+              })
+            : tenant,
+        );
+
+        await commitSnapshot(nextTenants);
+      }, "team_lifecycle_unavailable"),
+    assignKeyTeam: (assignInput: AssignKeyTeamInput) =>
+      runSerialized(async () => {
+        if (
+          !isNonBlankString(assignInput.tenantId) ||
+          typeof assignInput.keyId !== "string" ||
+          !KEY_ID_PATTERN.test(assignInput.keyId)
+        ) {
+          throw new KeyLifecycleError("invalid_request");
+        }
+
+        const resolved = currentSnapshot.resolvedKeys.get(assignInput.keyId);
+        if (
+          resolved === undefined ||
+          resolved.tenantId !== assignInput.tenantId
+        ) {
+          throw new KeyLifecycleError("key_not_found");
+        }
+
+        const tenantRecord = currentSnapshot.tenants.find(
+          (tenant) => tenant.id === assignInput.tenantId,
+        );
+        if (tenantRecord === undefined || !tenantRecord.enabled) {
+          throw new KeyLifecycleError("invalid_request");
+        }
+
+        let newTeamId: string | null = null;
+        if (assignInput.teamId !== null) {
+          if (
+            typeof assignInput.teamId !== "string" ||
+            !TEAM_ID_PATTERN.test(assignInput.teamId) ||
+            !(tenantRecord.teams ?? []).some(
+              (team) => team.id === assignInput.teamId,
+            )
+          ) {
+            throw new KeyLifecycleError("team_not_found");
+          }
+          newTeamId = assignInput.teamId;
+        }
+
+        const nextTenants = currentSnapshot.tenants.map((tenant) =>
+          tenant.id === assignInput.tenantId
+            ? Object.freeze({
+                ...tenant,
+                keys: Object.freeze(
+                  tenant.keys.map((key) =>
+                    key.id === assignInput.keyId
+                      ? Object.freeze({
+                          id: key.id,
+                          hash: key.hash,
+                          enabled: key.enabled,
+                          roles: key.roles,
+                          ...(newTeamId !== null ? { teamId: newTeamId } : {}),
+                        })
+                      : key,
+                  ),
+                ),
+              })
+            : tenant,
+        );
+
+        await commitSnapshot(nextTenants);
+
+        return Object.freeze({
+          id: assignInput.keyId,
+          teamId: newTeamId,
+        });
+      }, "team_lifecycle_unavailable"),
     close: async () => {
       closing = true;
       await mutationChain;

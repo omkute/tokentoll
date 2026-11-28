@@ -27,6 +27,7 @@ These decisions are explicitly mandated by `requirements.txt`; the ADRs record t
 - [ADR-0006: Authorize keys with tenant-scoped roles and a closed permission catalog](0006-tenant-scoped-key-rbac.md)
 - [ADR-0007: Persist virtual-key lifecycle via atomic file snapshots and tenant-scoped RBAC](0007-persistent-virtual-key-lifecycle.md)
 - [ADR-0008: Protect provider credentials with deployment-owned encrypted storage](0008-provider-credential-protection.md)
+- [ADR-0009: Tenant-scoped teams with membership derived from virtual keys](0009-tenant-scoped-teams.md)
 
 ### Deferred decisions
 
