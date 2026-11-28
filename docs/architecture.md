@@ -1,6 +1,6 @@
 # Architecture
 
-This document describes the intended system boundaries. M1–M3 are implemented and archived; components and capabilities assigned to M4–M10 are conceptual and do not imply implementation.
+This document describes the intended system boundaries. For delivered capabilities, see the [roadmap status table](roadmap.md#implementation-status).
 
 ## System Context
 
@@ -40,7 +40,7 @@ flowchart TB
     DataPlane -.->|bounded asynchronous events| Usage[Usage and audit pipeline]
 ```
 
-This is a target-state map, not the implemented M3 scope. Authentication, caching, routing, providers, telemetry, persistence, and security guardrails arrive only in their roadmap milestones.
+The diagram shows the target architecture across all milestones.
 
 ## Accepted Boundaries
 

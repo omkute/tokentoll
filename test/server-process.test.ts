@@ -4,6 +4,7 @@ import { createServer as createTcpServer } from "node:net";
 import { fileURLToPath } from "node:url";
 import chatRequest from "./fixtures/chat-completions/default-request.json";
 import chatResponse from "./fixtures/chat-completions/default-response.json";
+import { TEST_AUTHORIZATION, TEST_TENANT_KEYS } from "./tenant-fixtures.js";
 
 const serverArtifact = fileURLToPath(
   new URL("../dist/server.js", import.meta.url),
@@ -63,6 +64,7 @@ function spawnProductionServer(port: number): ProductionChild {
       HOST: "127.0.0.1",
       PORT: String(port),
       SHUTDOWN_GRACE_MS: "1000",
+      TENANT_KEYS: TEST_TENANT_KEYS,
     },
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -154,7 +156,10 @@ test.each(["SIGINT", "SIGTERM"] as const)(
         `http://127.0.0.1:${port}/v1/chat/completions`,
         {
           method: "POST",
-          headers: { "content-type": "application/json" },
+          headers: {
+            "content-type": "application/json",
+            authorization: TEST_AUTHORIZATION,
+          },
           body: JSON.stringify(chatRequest),
           signal: AbortSignal.timeout(1000),
         },
@@ -169,7 +174,7 @@ test.each(["SIGINT", "SIGTERM"] as const)(
           method: "POST",
           headers: {
             "content-type": "application/json",
-            authorization: "Bearer PROCESS-SECRET-SENTINEL",
+            authorization: TEST_AUTHORIZATION,
           },
           body: JSON.stringify({
             ...chatRequest,
@@ -180,7 +185,8 @@ test.each(["SIGINT", "SIGTERM"] as const)(
       );
       expect(sensitive.status).toBe(200);
       await sensitive.text();
-      const invalid = await fetch(
+
+      const unauthorized = await fetch(
         `http://127.0.0.1:${port}/v1/chat/completions`,
         {
           method: "POST",
@@ -188,12 +194,30 @@ test.each(["SIGINT", "SIGTERM"] as const)(
             "content-type": "application/json",
             authorization: "Bearer PROCESS-SECRET-SENTINEL",
           },
+          body: JSON.stringify(chatRequest),
+          signal: AbortSignal.timeout(1000),
+        },
+      );
+      expect(unauthorized.status).toBe(401);
+      expect(await unauthorized.text()).not.toContain(
+        "PROCESS-SECRET-SENTINEL",
+      );
+
+      const invalid = await fetch(
+        `http://127.0.0.1:${port}/v1/chat/completions`,
+        {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            authorization: TEST_AUTHORIZATION,
+          },
           body: '{"PROCESS-SECRET-SENTINEL":',
           signal: AbortSignal.timeout(1000),
         },
       );
       expect(invalid.status).toBe(400);
       expect(await invalid.text()).not.toContain("PROCESS-SECRET-SENTINEL");
+
       expect(child.process.kill(signal)).toBe(true);
 
       const exit = await withTimeout(

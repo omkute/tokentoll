@@ -79,7 +79,8 @@ by default.
 ```sh
 bun install --frozen-lockfile
 bun run build
-HOST=127.0.0.1 bun run start
+bun run key:generate -- --role chat-user
+TENANT_KEYS='{"tenants":[{"id":"local","name":"Local","enabled":true,"roles":[{"id":"chat-user","enabled":true,"permissions":["chat.completions.create"]}],"keys":[{"id":"<key id from key:generate>","hash":"<digest from key:generate>","enabled":true,"roles":["chat-user"]}]}]}' HOST=127.0.0.1 bun run start
 ```
 
 The service starts on port `3000` by default. Verify liveness with:
@@ -94,24 +95,151 @@ curl http://127.0.0.1:3000/health
 
 ### Runtime configuration
 
-| Variable             | Default   | Valid values                                   |
-| -------------------- | --------- | ---------------------------------------------- |
-| `HOST`               | `0.0.0.0` | A non-empty string after whitespace trimming   |
-| `PORT`               | `3000`    | A decimal integer from `1` through `65535`     |
-| `SHUTDOWN_GRACE_MS`  | `10000`   | A decimal integer from `1` through `60000` ms  |
-| `REQUEST_TIMEOUT_MS` | `30000`   | A decimal integer from `1` through `300000` ms |
+| Variable             | Default   | Valid values                                         |
+| -------------------- | --------- | ---------------------------------------------------- |
+| `HOST`               | `0.0.0.0` | A non-empty string after whitespace trimming         |
+| `PORT`               | `3000`    | A decimal integer from `1` through `65535`           |
+| `SHUTDOWN_GRACE_MS`  | `10000`   | A decimal integer from `1` through `60000` ms        |
+| `REQUEST_TIMEOUT_MS` | `30000`   | A decimal integer from `1` through `300000` ms       |
+| `TENANT_KEYS`        | required  | A strict JSON tenant, role, and virtual-key registry |
 
 Invalid configuration fails before the HTTP listener opens. `GET /health`
 reports process liveness only; it does not claim downstream readiness.
 
+### Tenant authentication and RBAC authorization
+
+Every chat request must send an opaque virtual key whose enabled tenant roles
+grant `chat.completions.create`. The `TENANT_KEYS` registry contains only tenant
+metadata, tenant-scoped role definitions, and SHA-256 key digests with role
+assignments; the plaintext key is shown once by the generator and is never
+stored by the gateway.
+
+```sh
+bun run key:generate -- --role chat-user
+```
+
+Pass one or more `--role <role-id>` (or `--role=<role-id>`) arguments naming
+roles defined in the key's tenant. The command prints a key such as
+`tt_key-0123456789abcdef_<43-character-secret>` and a matching key entry:
+
+```json
+{
+  "id": "key-0123456789abcdef",
+  "hash": "<64 lowercase hex characters>",
+  "enabled": true,
+  "roles": ["chat-user"]
+}
+```
+
+Add that entry to a tenant's `keys` array alongside the tenant's `roles`:
+
+```json
+{
+  "tenants": [
+    {
+      "id": "local",
+      "name": "Local",
+      "enabled": true,
+      "roles": [
+        {
+          "id": "chat-user",
+          "enabled": true,
+          "permissions": ["chat.completions.create"]
+        }
+      ],
+      "keys": [
+        {
+          "id": "key-0123456789abcdef",
+          "hash": "<64 lowercase hex characters>",
+          "enabled": true,
+          "roles": ["chat-user"]
+        }
+      ]
+    }
+  ]
+}
+```
+
+Registry and RBAC rules:
+
+- **Tenants**: at least one tenant, unique non-blank `id`, non-blank `name`,
+  explicit boolean `enabled`, at least one role in `roles`, and at least one key
+  in `keys`.
+- **Tenant-scoped roles**: each role has a unique `id` within its tenant
+  matching `^[a-z0-9-]{1,32}$` (1–32 lowercase letters, digits, or hyphens), an
+  explicit boolean `enabled` fact, and a non-empty array of unique permissions
+  from the closed permission catalog.
+- **Permission catalog**: the fixed catalog in this slice contains only
+  `chat.completions.create`. Unknown permissions, including `*`, are rejected at
+  startup.
+- **Keys and role assignments**: unique key `id` matching `^[a-z0-9-]{1,32}$`
+  across the whole registry, unique 64-character lowercase hex SHA-256 `hash`,
+  explicit boolean `enabled`, and a non-empty `roles` array of unique role
+  identifiers defined by the same tenant. Cross-tenant role references and
+  unknown roles fail startup. Use the generator for the 43-character canonical
+  base64url secret.
+- **Startup diagnostics**: an invalid registry stops startup before the listener
+  opens, reports only the invalid field path without its value, and never prints
+  role names, permissions, tenant identifiers, or key digests.
+
+Send the plaintext key on each chat request:
+
+```text
+Authorization: Bearer tt_<keyId>_<secret>
+```
+
+Authentication runs first. A missing, malformed, unknown, disabled, or
+mismatched key (or a key whose tenant is disabled) returns HTTP 401
+`invalid_api_key`. Authorization runs immediately after authentication and
+before media-type checks, body parsing, model resolution, deployment
+eligibility, and admission. Effective permissions are the union of the key's
+enabled assigned roles in its own tenant; disabled roles contribute nothing. If
+no enabled assigned role grants `chat.completions.create`, the gateway returns
+HTTP 403 `permission_denied`:
+
+```json
+{
+  "error": {
+    "message": "Permission denied.",
+    "type": "permission_error",
+    "param": null,
+    "code": "permission_denied"
+  }
+}
+```
+
+Missing permission, disabled roles, and any internal role-resolution denial are
+indistinguishable on the wire, consume no admission permit, invoke no adapter,
+and log or return no role, permission, tenant, key, credential, or request
+content. Client-supplied `tenant` or `role` fields cannot influence
+authorization: a denied key receives 403 before body parsing, while an
+authorized key receives 400 `invalid_request`. `GET /health` remains public.
+
+#### Migration and rollback
+
+1. Add a `roles` array to each tenant and a `roles` array to each key in
+   `TENANT_KEYS`.
+2. Assign at least one enabled role granting `chat.completions.create` to every
+   key that must continue serving chat completions.
+3. Deploy and start the process; startup validation fails closed before opening
+   the listener if any tenant or key omits valid roles.
+4. Changing roles or key assignments requires updating `TENANT_KEYS` and
+   restarting the process until persistent key lifecycle lands in a later M6
+   slice.
+5. **Rollback constraint**: the pre-RBAC `TENANT_KEYS` parser rejects the
+   `roles` fields on tenants and keys. Rolling back to a pre-RBAC binary
+   requires restoring the previous registry shape, and doing so removes
+   least-privilege RBAC enforcement (re-permitting any authenticated key).
+
 ## Mock chat completions
 
-`POST /v1/chat/completions` accepts the following strict subset. No credentials
-are required. The only model alias is `mock-chat`; every request is evaluated
-against the deployment catalog and served by the first eligible deterministic
-mock deployment without external network access. Omitting `stream` or sending
-`"stream":false` returns one JSON completion; sending `"stream":true` returns a
-Server-Sent Events stream.
+`POST /v1/chat/completions` accepts the following strict subset and requires a
+valid tenant virtual key authorized for `chat.completions.create`. The only
+model alias is `mock-chat`; every request is evaluated against the deployment
+catalog and served by the first eligible deterministic mock deployment without
+external network access. Omitting `stream` or sending `"stream":false` returns
+one JSON completion; sending `"stream":true` returns a Server-Sent Events
+stream.
 
 | Field                   | Accepted value                                                         |
 | ----------------------- | ---------------------------------------------------------------------- |
@@ -125,11 +253,12 @@ Server-Sent Events stream.
 
 Only the listed root and message fields are accepted. Explicit nulls, type
 coercion, and unsupported fields are rejected, including `max_tokens`, `n`,
-`temperature`, `tools`, `response_format`, message `name`, and tenant
-identifiers. `stream_options` is invalid unless `stream` is exactly `true`; an
-unknown `stream_options` field or a non-boolean `include_usage` is likewise
-rejected with 400 `invalid_request` before any adapter invocation. `stream`
-selects the transport only and never enters the neutral request.
+`temperature`, `tools`, `response_format`, message `name`, and client-supplied
+tenant or role identifiers. `stream_options` is invalid unless `stream` is
+exactly `true`; an unknown `stream_options` field or a non-boolean
+`include_usage` is likewise rejected with 400 `invalid_request` before any
+adapter invocation. `stream` selects the transport only and never enters the
+neutral request.
 
 Requests must use `application/json` with an optional UTF-8 charset, with no
 compression (`identity` encoding is accepted). The body limit is 65,536 UTF-8
@@ -168,6 +297,7 @@ invokes no adapter. An unknown model still returns 404 `model_not_found`.
 ```sh
 curl http://127.0.0.1:3000/v1/chat/completions \
   -H 'Content-Type: application/json' \
+  -H "Authorization: Bearer $TOKENTOLL_KEY" \
   -d '{"model":"mock-chat","messages":[{"role":"user","content":"Hello"}],"max_completion_tokens":16,"stream":false}'
 ```
 
@@ -197,6 +327,7 @@ truncation.
 ```sh
 curl -N http://127.0.0.1:3000/v1/chat/completions \
   -H 'Content-Type: application/json' \
+  -H "Authorization: Bearer $TOKENTOLL_KEY" \
   -d '{"model":"mock-chat","messages":[{"role":"user","content":"Hello"}],"stream":true,"stream_options":{"include_usage":true}}'
 ```
 
@@ -280,6 +411,8 @@ response has committed.
 | HTTP | Type                    | Code                        | Meaning                              |
 | ---- | ----------------------- | --------------------------- | ------------------------------------ |
 | 400  | `invalid_request_error` | `invalid_request`           | Invalid input or malformed JSON      |
+| 401  | `invalid_request_error` | `invalid_api_key`           | Missing or invalid tenant key        |
+| 403  | `permission_error`      | `permission_denied`         | Authenticated key lacks permission   |
 | 404  | `invalid_request_error` | `model_not_found`           | Unknown model in a valid request     |
 | 413  | `invalid_request_error` | `request_too_large`         | Request byte limit exceeded          |
 | 415  | `invalid_request_error` | `unsupported_media_type`    | Unsupported media, charset, encoding |
@@ -294,11 +427,12 @@ response has committed.
 
 Excluded from this milestone, as later roadmap scope: live providers,
 cost-aware routing, retries and fallback, circuit breaking, health and
-readiness signals, authentication, tenant quotas, persistence, telemetry,
-caching, guardrails, benchmarks, resumable streams, multiple choices, tool
-calls, heartbeats, compression, and control-plane or tenant administration. The
-health endpoint and graceful signal shutdown remain available. Throughput and
-latency objectives remain unverified.
+readiness signals, persistent tenant, role, or key storage, key rotation and
+revocation, teams, tenant quotas, provider credentials, telemetry, caching,
+guardrails, benchmarks, resumable streams, multiple choices, tool calls,
+heartbeats, compression, and control-plane or tenant administration. The health
+endpoint and graceful signal shutdown remain available. Throughput and latency
+objectives remain unverified.
 
 ## Development
 

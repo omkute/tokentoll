@@ -1,7 +1,6 @@
 import { expect, spyOn, test } from "bun:test";
 import { request as httpRequest } from "node:http";
 import { connect } from "node:net";
-import { createApp } from "../src/app.js";
 import { createMockProvider } from "../src/adapters/mock-provider.js";
 import type { ProviderAdapter } from "../src/domain/provider-adapter.js";
 import {
@@ -12,6 +11,10 @@ import {
   type NormalizedUsage,
 } from "../src/domain/provider-contracts.js";
 import { ProxyError } from "../src/http/proxy-errors.js";
+import {
+  createTestApp as createApp,
+  TEST_AUTHORIZATION,
+} from "./tenant-fixtures.js";
 
 const usage: NormalizedUsage = {
   inputTokens: 1,
@@ -63,7 +66,11 @@ function postCompletion(url: URL, payload: unknown): Promise<StreamResponse> {
         port: url.port,
         path: "/v1/chat/completions",
         method: "POST",
-        headers: { "content-type": "application/json", connection: "close" },
+        headers: {
+          "content-type": "application/json",
+          authorization: TEST_AUTHORIZATION,
+          connection: "close",
+        },
         agent: false,
       },
       (response) => {
@@ -880,6 +887,7 @@ function openStreamRequest(url: URL, payload: unknown): OpenStream {
       "POST /v1/chat/completions HTTP/1.1\r\n" +
         `Host: ${url.hostname}\r\n` +
         "Content-Type: application/json\r\n" +
+        `Authorization: ${TEST_AUTHORIZATION}\r\n` +
         "Connection: close\r\n" +
         "Transfer-Encoding: chunked\r\n\r\n",
     );
@@ -1169,6 +1177,7 @@ function openCollectedStreamRequest(
       "POST /v1/chat/completions HTTP/1.1\r\n" +
         `Host: ${url.hostname}\r\n` +
         "Content-Type: application/json\r\n" +
+        `Authorization: ${TEST_AUTHORIZATION}\r\n` +
         "Connection: close\r\n" +
         "Transfer-Encoding: chunked\r\n\r\n",
     );

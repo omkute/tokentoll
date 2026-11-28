@@ -15,7 +15,8 @@
     "test": "bun run build && bun test",
     "build": "tsc -p tsconfig.build.json",
     "start": "node dist/server.js",
-    "check": "bun run format:check && bun run lint && bun run typecheck && bun run test && bun run build"
+    "key:generate": "bun src/cli/generate-key.ts",
+    "check": "bun run format:check && bun run lint && bun run typecheck && bun run test"
   },
   "dependencies": {
     "fastify": "^5.12.8"

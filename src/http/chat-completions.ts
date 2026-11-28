@@ -11,12 +11,25 @@ import {
   type NormalizedGenerationRequest,
 } from "../domain/provider-contracts.js";
 import {
+  PERMISSION_CHAT_COMPLETIONS_CREATE,
+  type AuthorizationDecision,
+  type TenantContext,
+  type TenantRegistry,
+} from "../domain/tenant-identity.js";
+import {
   mapChatUsage,
   createStreamControl,
   streamChatCompletion,
   type StreamControl,
 } from "./sse.js";
 import { normalizeProxyError, ProxyError } from "./proxy-errors.js";
+
+declare module "fastify" {
+  interface FastifyRequest {
+    tenantContext: TenantContext | null;
+    authorizationDecision: AuthorizationDecision | null;
+  }
+}
 
 export const CHAT_MODEL = "mock-chat";
 const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
@@ -129,6 +142,7 @@ export function serializeChatResponse(input: unknown): string {
 export function registerChatCompletions(
   app: FastifyInstance,
   router: DeploymentRouter,
+  tenantRegistry: TenantRegistry,
   requestTimeoutMs?: number,
 ): void {
   const deadlineMs = requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
@@ -187,6 +201,21 @@ export function registerChatCompletions(
       {
         bodyLimit: 65_536,
         onRequest: async (request) => {
+          const authorization = request.headers.authorization;
+          const tenantContext = tenantRegistry.authenticate(
+            typeof authorization === "string" ? authorization : undefined,
+          );
+          if (tenantContext === undefined)
+            throw new ProxyError("invalid_api_key");
+          request.tenantContext = tenantContext;
+
+          const decision = tenantRegistry.authorize(
+            tenantContext,
+            PERMISSION_CHAT_COMPLETIONS_CREATE,
+          );
+          request.authorizationDecision = decision;
+          if (!decision.allowed) throw new ProxyError("permission_denied");
+
           const contentType = request.headers["content-type"];
           const encoding = request.headers["content-encoding"];
           if (
@@ -203,6 +232,8 @@ export function registerChatCompletions(
         },
       },
       async (request, reply) => {
+        if (request.tenantContext === null)
+          throw new ProxyError("internal_error");
         const parsed = parseChatRequest(request.body);
         const selected = router.select({
           capabilities: parsed.stream

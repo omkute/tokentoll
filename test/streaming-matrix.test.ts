@@ -4,6 +4,7 @@ import { connect, createServer as createTcpServer } from "node:net";
 import type { Socket } from "node:net";
 import { fileURLToPath } from "node:url";
 import { ProxyError } from "../src/http/proxy-errors.js";
+import { TEST_AUTHORIZATION, TEST_TENANT_KEYS } from "./tenant-fixtures.js";
 
 // Real-HTTP streaming matrix against the built fixture. The two cases here
 // close the gaps the in-process suites cannot reach: Bun's test runtime
@@ -111,6 +112,7 @@ function spawnStreamingServer(port: number): ProductionChild {
       HOST: "127.0.0.1",
       PORT: String(port),
       SHUTDOWN_GRACE_MS: "1000",
+      TENANT_KEYS: TEST_TENANT_KEYS,
     },
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -283,6 +285,7 @@ function writeChunkedRequest(socket: Socket, payload: unknown): void {
     "POST /v1/chat/completions HTTP/1.1\r\n" +
       "Host: 127.0.0.1\r\n" +
       "Content-Type: application/json\r\n" +
+      `Authorization: ${TEST_AUTHORIZATION}\r\n` +
       "Connection: close\r\n" +
       "Transfer-Encoding: chunked\r\n\r\n",
   );

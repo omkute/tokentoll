@@ -1,5 +1,4 @@
 import { expect, spyOn, test } from "bun:test";
-import { createApp } from "../src/app.js";
 import {
   createGenerationResponse,
   NormalizedProviderError,
@@ -9,6 +8,7 @@ import { ProxyError } from "../src/http/proxy-errors.js";
 import input from "./fixtures/chat-completions/default-request.json";
 import errors from "./fixtures/chat-completions/adapter-errors.json";
 import variants from "./fixtures/chat-completions/response-variants.json";
+import { authHeaders, createTestApp as createApp } from "./tenant-fixtures.js";
 
 test.each(errors)(
   "HTTP mapping for $category ignores diagnostic text and retryability",
@@ -33,6 +33,7 @@ test.each(errors)(
         const response = await app.inject({
           method: "POST",
           url: "/v1/chat/completions",
+          headers: authHeaders(),
           payload: input,
         });
         expect(response.statusCode).toBe(fixture.status);
@@ -67,6 +68,7 @@ test.each(variants)(
       const response = await app.inject({
         method: "POST",
         url: "/v1/chat/completions",
+        headers: authHeaders(),
         payload: input,
       });
       expect(response.statusCode).toBe(200);
@@ -142,6 +144,7 @@ test("unexpected throws and invalid output have exact safe HTTP envelopes", asyn
       const response = await app.inject({
         method: "POST",
         url: "/v1/chat/completions",
+        headers: authHeaders(),
         payload: input,
       });
       const expected = new ProxyError(scenario.code);
@@ -197,15 +200,24 @@ test("sensitive request, response, headers and exception data never enter logs",
           const response = await app.inject({
             method: "POST",
             url: "/v1/chat/completions",
-            headers: {
-              "content-type": "application/json",
-              authorization: `Bearer ${sentinel}`,
-            },
+            headers: authHeaders({ "content-type": "application/json" }),
             payload,
           });
           if (response.statusCode !== 200)
             expect(response.body).not.toContain(sentinel);
         }
+
+        const unauthenticated = await app.inject({
+          method: "POST",
+          url: "/v1/chat/completions",
+          headers: {
+            "content-type": "application/json",
+            authorization: `Bearer ${sentinel}`,
+          },
+          payload: valid,
+        });
+        expect(unauthenticated.statusCode).toBe(401);
+        expect(unauthenticated.body).not.toContain(sentinel);
       } finally {
         await app.close();
       }

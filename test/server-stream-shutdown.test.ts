@@ -3,6 +3,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { connect, createServer as createTcpServer } from "node:net";
 import { fileURLToPath } from "node:url";
 import { ProxyError } from "../src/http/proxy-errors.js";
+import { TEST_AUTHORIZATION, TEST_TENANT_KEYS } from "./tenant-fixtures.js";
 
 const streamingServerFixture = fileURLToPath(
   new URL("./fixtures/built-streaming-server.mjs", import.meta.url),
@@ -73,6 +74,7 @@ function spawnStreamingServer(port: number): ProductionChild {
       HOST: "127.0.0.1",
       PORT: String(port),
       SHUTDOWN_GRACE_MS: "1000",
+      TENANT_KEYS: TEST_TENANT_KEYS,
     },
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -188,6 +190,7 @@ function openStreamRequest(port: number): OpenStream {
       "POST /v1/chat/completions HTTP/1.1\r\n" +
         "Host: 127.0.0.1\r\n" +
         "Content-Type: application/json\r\n" +
+        `Authorization: ${TEST_AUTHORIZATION}\r\n` +
         "Connection: close\r\n" +
         "Transfer-Encoding: chunked\r\n\r\n",
     );

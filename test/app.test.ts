@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
 
-import { createApp } from "../src/app.js";
+import { createTestApp } from "./tenant-fixtures.js";
 
 test("GET /health returns the exact liveness response", async () => {
-  const app = createApp();
+  const app = createTestApp();
 
   try {
     const response = await app.inject({
@@ -22,7 +22,7 @@ test("GET /health returns the exact liveness response", async () => {
 });
 
 test("GET /health reports liveness without dependency readiness", async () => {
-  const app = createApp();
+  const app = createTestApp();
 
   try {
     const response = await app.inject({

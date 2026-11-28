@@ -1,5 +1,4 @@
 import { expect, spyOn, test } from "bun:test";
-import { createApp } from "../src/app.js";
 import {
   createGenerationResponse,
   NormalizedProviderError,
@@ -7,6 +6,7 @@ import {
 } from "../src/domain/provider-contracts.js";
 import { ProxyError } from "../src/http/proxy-errors.js";
 import input from "./fixtures/chat-completions/default-request.json";
+import { authHeaders, createTestApp as createApp } from "./tenant-fixtures.js";
 
 const success = createGenerationResponse({
   content: "ok",
@@ -44,6 +44,7 @@ test.each(["success", "rejection", "invalid_output", "serialization_failure"])(
     const options = {
       method: "POST",
       url: "/v1/chat/completions",
+      headers: authHeaders(),
       payload: input,
     } as const;
     const requests = Array.from({ length: 64 }, () =>

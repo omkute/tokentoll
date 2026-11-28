@@ -9,7 +9,10 @@ Each milestone is a planning boundary, not authorization to implement. Use one o
 | M1 — Foundation and Deployable Process | Implemented and verified | Archived `2026-11-23-foundation`; specs `service-lifecycle`, `service-health`, `runtime-configuration`, `project-quality-checks` |
 | M2 — Neutral Contracts and Mock Providers | Implemented and verified | Archived `2026-11-23-provider-neutral-contracts`; specs `provider-neutral-contracts`, `model-deployments`, `deterministic-mock-provider` |
 | M3 — OpenAI-Compatible Non-Streaming Proxy | Implemented and verified | Archived `2026-11-23-openai-nonstreaming-proxy`; spec `openai-chat-completions` |
-| M4–M10 | Not started | No approved change |
+| M4 — Streaming and Cancellation | Implemented and verified | Archived [`sse-streaming`](../openspec/changes/archive/2026-11-23-sse-streaming/tasks.md) covers incremental SSE, backpressure, abort propagation, partial usage, and shutdown cleanup. |
+| M5 — Routing and Provider Resilience | Paused after eligibility slice | Archived [`2026-11-23-deployment-eligibility`](../openspec/changes/archive/2026-11-23-deployment-eligibility/tasks.md); specs `deployment-eligibility`, `model-deployments`, `openai-chat-completions`. Cost-aware routing and provider resilience are deferred. |
+| M6 — Tenant Identity and Credential Security | In progress; tenant identity and RBAC archived | Archived [`2026-11-23-tenant-identity`](../openspec/changes/archive/2026-11-23-tenant-identity/tasks.md) and [`2026-11-28-rbac`](../openspec/changes/archive/2026-11-28-rbac/tasks.md), both 12/12 tasks complete, with [RBAC review findings](../openspec/changes/archive/2026-11-28-rbac/review.md) recording no blocking defects; specs `tenant-identity`, `rbac`, `openai-chat-completions`, and `runtime-configuration`. Key lifecycle and provider credential protection remain planned. |
+| M7–M10 | Not started | No approved change |
 
 ## M1 — Foundation and Deployable Process
 

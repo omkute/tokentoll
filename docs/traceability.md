@@ -40,4 +40,4 @@ This baseline maps every substantive section of `requirements.txt` to maintained
 - Security invariants apply when their data and capabilities exist; later guardrail features are not pulled into M1.
 - Both performance targets are labeled unverified objectives throughout.
 - Accepted constraints, deferred decisions, OpenSpec main specs, and change artifacts have distinct roles.
-- As of 2026-11-23, M1–M3 are implemented, verified, and archived; accepted specifications live in `openspec/specs/`, and M4–M10 remain unimplemented.
+- The [roadmap status table](roadmap.md#implementation-status) links milestone progress to delivery evidence.

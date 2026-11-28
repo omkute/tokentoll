@@ -8,16 +8,26 @@ Define a bounded, explicitly limited OpenAI-compatible non-streaming chat endpoi
 
 ### Requirement: Supported endpoint and model
 
-The service SHALL expose `POST /v1/chat/completions` without requiring authentication in M3. It SHALL accept only the exact model alias `mock-chat`, mapped to one fixed mock deployment. It SHALL return HTTP 404 with code `model_not_found` for any other non-blank string model. Model discovery and other generation endpoints SHALL remain unavailable.
+The service SHALL expose `POST /v1/chat/completions` and SHALL require a valid tenant virtual key authorized for `chat.completions.create` on every request. It SHALL accept only the exact model alias `mock-chat`, resolved to an ordered catalog of candidate deployments for that alias. It SHALL return HTTP 404 with code `model_not_found` for any other non-blank string model. Model discovery and other generation endpoints SHALL remain unavailable.
 
 #### Scenario: Fixed model is available
 
-- **WHEN** a client posts a valid request for `mock-chat` without an authorization header
-- **THEN** the request succeeds through the fixed mock adapter without credentials or network access
+- **WHEN** a client posts a valid request for `mock-chat` with a valid bearer virtual key whose role grants chat permission
+- **THEN** the request succeeds through an eligible mock adapter without provider credentials or network access
+
+#### Scenario: Authentication is required
+
+- **WHEN** a client posts a valid request for `mock-chat` without a valid bearer virtual key
+- **THEN** the request returns 401 `invalid_api_key` and no adapter is invoked
+
+#### Scenario: Authorization is required
+
+- **WHEN** a client posts a valid request for `mock-chat` with a valid bearer virtual key whose roles do not grant chat permission
+- **THEN** the request returns 403 `permission_denied` and no adapter is invoked
 
 #### Scenario: Unknown model
 
-- **WHEN** an otherwise valid request specifies model `other-model`
+- **WHEN** an otherwise valid authenticated and authorized request specifies model `other-model`
 - **THEN** it returns 404 with code `model_not_found`, param `model`, and no adapter invocation
 
 ### Requirement: Strict request subset
@@ -36,7 +46,7 @@ The request SHALL be a JSON object with required `model` and `messages`, and onl
 
 #### Scenario: Unsupported controls are rejected
 
-- **WHEN** a request includes `max_tokens`, `temperature`, `n`, `tools`, `response_format`, or a client-supplied tenant field
+- **WHEN** an authenticated and authorized request includes `max_tokens`, `temperature`, `n`, `tools`, `response_format`, or a client-supplied tenant or role field
 - **THEN** it returns 400 with code `invalid_request` without silently dropping the field
 
 #### Scenario: Stream options require streaming
@@ -65,12 +75,12 @@ The request SHALL be a JSON object with required `model` and `messages`, and onl
 
 ### Requirement: Neutral adapter forwarding
 
-Each admitted valid request SHALL invoke the configured adapter exactly once with a validated neutral request and the fixed unified deployment. Wire fields `model`, `stream`, and `max_completion_tokens` SHALL NOT enter neutral contracts. There SHALL be no retries, fallback, dynamic deployment selection, or provider-specific payload escape hatch.
+Each admitted valid request SHALL invoke the selected eligible adapter exactly once with a validated neutral request and the selected unified deployment. Wire fields `model`, `stream`, and `max_completion_tokens` SHALL NOT enter neutral contracts. There SHALL be no retries, fallback, or provider-specific payload escape hatch.
 
 #### Scenario: Invocation is observed
 
 - **WHEN** a valid HTTP request is sent with an output limit of 16
-- **THEN** the adapter receives only ordered neutral messages, `maxOutputTokens: 16`, and the fixed deployment, and its invocation count is one
+- **THEN** the adapter receives only ordered neutral messages, `maxOutputTokens: 16`, and the selected eligible deployment, and its invocation count is one
 
 ### Requirement: Completion response envelope
 
@@ -121,11 +131,26 @@ Every error generated for POST requests to this endpoint SHALL be JSON with exac
 
 ### Requirement: Stable HTTP error classification
 
-Request validation SHALL return 400; unsupported media type SHALL return 415; body overflow SHALL return 413; unknown model SHALL return 404. Neutral failures SHALL map by category regardless of retryability. Unknown exceptions SHALL return 500 `internal_error`, and invalid adapter results SHALL return 502 `invalid_provider_response`. The endpoint SHALL emit no retry instructions or extra provider-derived error fields.
+Authentication failure SHALL return 401 `invalid_api_key`; authorization failure SHALL return 403 `permission_denied`. Request validation SHALL return 400; unsupported media type SHALL return 415; body overflow SHALL return 413; unknown model SHALL return 404; no eligible deployment SHALL return 503 `deployment_unavailable`. Authentication SHALL precede authorization, and authorization SHALL precede request validation, model resolution, eligibility, and admission. Neutral failures SHALL map by category regardless of retryability. Unknown exceptions SHALL return 500 `internal_error`, and invalid adapter results SHALL return 502 `invalid_provider_response`. The endpoint SHALL emit no retry instructions or extra provider-derived error fields.
+
+#### Scenario: Authentication failures are classified
+
+- **WHEN** a request lacks a valid bearer virtual key
+- **THEN** it returns 401 with type `invalid_request_error`, code `invalid_api_key`, param null, and the fixed safe message
+
+#### Scenario: Authorization failures are classified
+
+- **WHEN** a request has a valid bearer virtual key whose roles do not grant the required permission
+- **THEN** it returns 403 with type `permission_error`, code `permission_denied`, param null, and the fixed safe message
+
+#### Scenario: Authorization precedes boundary failures
+
+- **WHEN** a denied key sends a request that would otherwise fail request validation, media-type, overflow, model, or eligibility checks
+- **THEN** the response remains 403 `permission_denied` and no admission permit or adapter invocation occurs
 
 #### Scenario: Boundary failures are classified
 
-- **WHEN** a request fails boundary validation
+- **WHEN** an authenticated and authorized request fails boundary validation
 - **THEN** the status, type, and code match this table
 
 | Failure | HTTP | Type | Code |
@@ -134,6 +159,7 @@ Request validation SHALL return 400; unsupported media type SHALL return 415; bo
 | Unknown non-blank model | 404 | invalid_request_error | model_not_found |
 | Request body overflow | 413 | invalid_request_error | request_too_large |
 | Missing or unsupported content type | 415 | invalid_request_error | unsupported_media_type |
+| Known model with no eligible deployment | 503 | server_error | deployment_unavailable |
 
 #### Scenario: Adapter failures are classified
 
@@ -324,3 +350,27 @@ The default process SHALL stream the fixed mock content as the deltas `Mock ` an
 
 - **WHEN** the default process receives a valid `mock-chat` request with `stream: true`
 - **THEN** the concatenated content frames equal `Mock response.`, exactly one finish chunk reports `stop`, and the stream ends with `[DONE]`
+
+### Requirement: Deployment eligibility at the endpoint
+
+After request validation and model alias resolution, the endpoint SHALL evaluate the deployment catalog before admission and invoke only an eligible deployment's adapter. When no deployment is eligible, the endpoint SHALL return 503 `deployment_unavailable` with the fixed safe envelope, consume no admission permit, and invoke no adapter.
+
+#### Scenario: Ineligible targets are never invoked
+
+- **WHEN** every catalog deployment for `mock-chat` is disabled, lacks a required capability, or is too small for the context estimate
+- **THEN** the request returns 503 with code `deployment_unavailable` and no adapter is invoked
+
+#### Scenario: Streaming requires streaming eligibility
+
+- **WHEN** the only eligible deployment declares `generation` but not `streaming` and the request sets `stream: true`
+- **THEN** the request returns 503 with code `deployment_unavailable` and no SSE response is started
+
+#### Scenario: Eligibility precedes admission
+
+- **WHEN** eligibility fails while the application is at its admission limit
+- **THEN** the response remains `deployment_unavailable` and no admission permit is consumed
+
+#### Scenario: Unknown model is not an eligibility failure
+
+- **WHEN** a request names an unknown model alias while the catalog is non-empty
+- **THEN** the response remains 404 `model_not_found` rather than `deployment_unavailable`

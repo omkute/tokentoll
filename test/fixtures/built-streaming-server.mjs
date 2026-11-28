@@ -12,6 +12,7 @@ import {
   createShutdownHandler,
   createSignalHandler,
 } from "../../dist/server.js";
+import { loadTenantRegistry } from "../../dist/domain/tenant-identity.js";
 
 // Counters exposed only through the test-only GET /test/state route:
 // `pulls` counts every adapter event the gateway pulled, `aborts` every
@@ -119,7 +120,10 @@ const host = process.env.HOST ?? "0.0.0.0";
 const port = Number(process.env.PORT ?? 3000);
 const graceMs = Number(process.env.SHUTDOWN_GRACE_MS ?? 10_000);
 
-const app = createApp({ adapter });
+const app = createApp({
+  adapter,
+  tenantRegistry: loadTenantRegistry(process.env.TENANT_KEYS),
+});
 
 // Test-only counter route for the streaming matrix. It never exists in the
 // production modules and answers independently of any paused stream. With

@@ -2,6 +2,8 @@ import { NormalizedProviderError } from "../domain/provider-contracts.js";
 
 const ERRORS = {
   invalid_request: [400, "invalid_request_error", "Invalid request."],
+  invalid_api_key: [401, "invalid_request_error", "Invalid API key."],
+  permission_denied: [403, "permission_error", "Permission denied."],
   model_not_found: [404, "invalid_request_error", "Model not found."],
   request_too_large: [413, "invalid_request_error", "Request body too large."],
   unsupported_media_type: [

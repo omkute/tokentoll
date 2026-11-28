@@ -1,10 +1,14 @@
 import { expect, test } from "bun:test";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { createApp } from "../src/app.js";
 import { createMockChat } from "../src/mock-chat.js";
 import { ProxyError } from "../src/http/proxy-errors.js";
 import input from "./fixtures/chat-completions/default-request.json";
+import {
+  authHeaders,
+  createTestApp as createApp,
+  TEST_AUTHORIZATION,
+} from "./tenant-fixtures.js";
 
 test("media and parser failures use safe proxy errors without invoking adapters", async () => {
   let calls = 0;
@@ -42,7 +46,7 @@ test("media and parser failures use safe proxy errors without invoking adapters"
       const response = await app.inject({
         method: "POST",
         url: "/v1/chat/completions",
-        headers,
+        headers: authHeaders(headers),
         payload,
       });
       const error = new ProxyError(code);
@@ -58,10 +62,10 @@ test("media and parser failures use safe proxy errors without invoking adapters"
       const response = await app.inject({
         method: "POST",
         url: "/v1/chat/completions",
-        headers: {
+        headers: authHeaders({
           "content-type": contentType,
           "content-encoding": "identity",
-        },
+        }),
         payload: JSON.stringify(input),
       });
       expect(response.statusCode).toBe(200);
@@ -93,7 +97,7 @@ test("exact request byte bound passes and overflow rejects before generation", a
       const response = await app.inject({
         method: "POST",
         url: "/v1/chat/completions",
-        headers: { "content-type": "application/json" },
+        headers: authHeaders({ "content-type": "application/json" }),
         payload,
       });
       expect(response.statusCode).toBe(status);
@@ -118,7 +122,7 @@ test("real Node HTTP chunked bodies enforce the limit without content-length", a
       const json = JSON.stringify({model:'mock-chat',messages:[{role:'user',content:'Hello'}]});
       const body = json + ' '.repeat(size - Buffer.byteLength(json));
       const req = request(process.argv[1] + '/v1/chat/completions', {
-        method:'POST', headers:{'content-type':'application/json'}, agent:false,
+        method:'POST', headers:{'content-type':'application/json',authorization:'${TEST_AUTHORIZATION}'}, agent:false,
       }, res => {
         let response = '';
         res.setEncoding('utf8');

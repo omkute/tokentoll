@@ -1,32 +1,19 @@
 schema: spec-driven
 
-# Project context (optional)
-# Add only constraints that should guide OpenSpec artifacts and workflows.
-# Include constraints an agent cannot infer by reading the code.
-# Keep general project documentation and discoverable codebase facts out.
-# Example:
-#   context: |
-#     Designs and tasks must cover Windows, macOS, and Linux
-#     Write all artifacts in Spanish
+rules:
+  proposal:
+    - Define the scope of this slice and cite the relevant project requirement IDs.
+  specs:
+    - Specify observable behavior, including boundary and failure scenarios, in the owning capability's delta spec.
+  design:
+    - Explain implementation decisions and tradeoffs. Reference the spec requirement by name when discussing its behavior.
+  tasks:
+    - Give each task an action and a focused verification step. Reference applicable spec requirements by name to reuse their acceptance scenarios.
 
-# Per-artifact rules (optional)
-# Add custom rules for specific artifacts.
-# Example:
-#   rules:
-#     proposal:
-#       - Keep proposals under 500 words
-#       - Always state what is out of scope
-#     tasks:
-#       - Break tasks into chunks of max 2 hours
-
-# Per-operation guidance (optional)
-# Add advisory guidance for how apply and archive work should be conducted.
-# This is separate from artifact rules above.
-# Example:
-#   operations:
-#     apply:
-#       guidance:
-#         - Keep test summaries concise
-#     archive:
-#       guidance:
-#         - Summarize the archive outcome before finishing
+operations:
+  apply:
+    guidance:
+      - At integration, include completed task count, apply session count, and available input and output token totals in the verification summary. Compare with a similarly sized prior slice when usage is available.
+  archive:
+    guidance:
+      - After archiving, update the slice and its evidence link in the implementation status table in docs/roadmap.md. Check the milestone's verification criteria before marking it complete.

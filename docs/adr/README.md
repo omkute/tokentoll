@@ -23,14 +23,15 @@ These decisions are explicitly mandated by `requirements.txt`; the ADRs record t
 
 ### Proposed decisions requiring approval
 
-None. Create a proposed ADR only when a bounded OpenSpec change reaches a qualifying decision.
+- [ADR-0005: Authenticate with opaque tenant virtual keys](0005-opaque-virtual-keys.md)
+- [ADR-0006: Authorize keys with tenant-scoped roles and a closed permission catalog](0006-tenant-scoped-key-rbac.md)
 
 ### Deferred decisions
 
 - Exact OpenAI-compatible endpoints and fields.
 - Persistence ownership and technology, including whether PostgreSQL has a role.
 - Deployment platform and topology.
-- Authentication mechanism, RBAC roles, and key lifecycle details.
+- Persistent key lifecycle and provider credential encryption.
 - Telemetry transport, storage, delivery guarantees, and reconciliation.
 - Routing tie-breakers, retry/fallback idempotency, and circuit thresholds.
 - Redis topology, rate-limit semantics, and cache safety/invalidation.

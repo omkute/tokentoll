@@ -6,6 +6,10 @@ import {
   RuntimeConfigError,
   type RuntimeEnvironment,
 } from "./config.js";
+import {
+  loadTenantRegistry,
+  TenantRegistryConfigError,
+} from "./domain/tenant-identity.js";
 
 type ScheduleTimeout = (callback: () => void, delayMs: number) => unknown;
 type CancelTimeout = (handle: unknown) => void;
@@ -106,7 +110,11 @@ export async function startServer(
   environment: RuntimeEnvironment = process.env,
 ): Promise<void> {
   const config = loadRuntimeConfig(environment);
-  const app = createApp({ requestTimeoutMs: config.requestTimeoutMs });
+  const tenantRegistry = loadTenantRegistry(environment.TENANT_KEYS);
+  const app = createApp({
+    requestTimeoutMs: config.requestTimeoutMs,
+    tenantRegistry,
+  });
 
   try {
     await app.listen({
@@ -124,7 +132,10 @@ async function main(): Promise<void> {
   try {
     await startServer();
   } catch (error) {
-    if (error instanceof RuntimeConfigError) {
+    if (
+      error instanceof RuntimeConfigError ||
+      error instanceof TenantRegistryConfigError
+    ) {
       console.error(error.message);
     } else {
       console.error("Service startup failed");

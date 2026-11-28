@@ -1,5 +1,4 @@
 import { expect, test } from "bun:test";
-import { createApp } from "../src/app.js";
 import { createModelDeployment } from "../src/domain/model-deployment.js";
 import {
   createGenerationResponse,
@@ -12,6 +11,7 @@ import input from "./fixtures/chat-completions/default-request.json";
 import mixed from "./fixtures/chat-completions/mixed-request.json";
 import rejected from "./fixtures/chat-completions/rejected-requests.json";
 import expected from "./fixtures/chat-completions/default-response.json";
+import { authHeaders, createTestApp as createApp } from "./tenant-fixtures.js";
 
 const success = createGenerationResponse({
   content: "ok",
@@ -44,6 +44,7 @@ test("default app serves the exact fixture without credentials and preserves hea
     const response = await app.inject({
       method: "POST",
       url: "/v1/chat/completions",
+      headers: authHeaders(),
       payload: input,
     });
     expect(response.statusCode).toBe(200);
@@ -84,6 +85,7 @@ test("wire fields end at the edge and each valid request invokes the fixed targe
           await app.inject({
             method: "POST",
             url: "/v1/chat/completions",
+            headers: authHeaders(),
             payload,
           })
         ).statusCode,
@@ -104,7 +106,9 @@ test("wire fields end at the edge and each valid request invokes the fixed targe
       const response = await app.inject({
         method: "POST",
         url: "/v1/chat/completions",
-        headers: { "content-type": "application/json" },
+        headers: authHeaders({
+          "content-type": "application/json",
+        }),
         payload: JSON.stringify(payload),
       });
       const unknown = payload?.model === "other";
@@ -135,6 +139,7 @@ test("known model with no eligible deployment returns deployment_unavailable", a
     const response = await app.inject({
       method: "POST",
       url: "/v1/chat/completions",
+      headers: authHeaders(),
       payload: input,
     });
 
@@ -167,6 +172,7 @@ test("streaming request rejects a deployment without the streaming capability", 
     const response = await app.inject({
       method: "POST",
       url: "/v1/chat/completions",
+      headers: authHeaders(),
       payload: { ...input, stream: true },
     });
 
@@ -191,6 +197,7 @@ test("unknown model keeps 404 precedence over deployment eligibility", async () 
     const response = await app.inject({
       method: "POST",
       url: "/v1/chat/completions",
+      headers: authHeaders(),
       payload: { ...input, model: "other-model" },
     });
 
@@ -221,6 +228,7 @@ test("eligibility failure is not masked by admission saturation", async () => {
   const options = {
     method: "POST",
     url: "/v1/chat/completions",
+    headers: authHeaders(),
     payload: input,
   } as const;
   const requests = Array.from({ length: 64 }, () =>
@@ -264,6 +272,7 @@ test("selection skips a disabled first deployment and invokes the later eligible
     const response = await app.inject({
       method: "POST",
       url: "/v1/chat/completions",
+      headers: authHeaders(),
       payload: input,
     });
 

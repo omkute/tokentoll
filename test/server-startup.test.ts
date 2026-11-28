@@ -3,6 +3,7 @@ import { spawn } from "node:child_process";
 import { createServer, type Server } from "node:http";
 import { createServer as createTcpServer } from "node:net";
 import { fileURLToPath } from "node:url";
+import { TEST_TENANT_KEYS } from "./tenant-fixtures.js";
 
 const serverArtifact = fileURLToPath(
   new URL("../dist/server.js", import.meta.url),
@@ -138,6 +139,62 @@ test("an invalid request timeout fails safely before opening a listener", async 
   await expect(fetch(`http://127.0.0.1:${port}/health`)).rejects.toThrow();
 });
 
+test("a missing tenant registry fails safely before opening a listener", async () => {
+  const port = await unusedPort();
+  const result = await runProductionServer({
+    HOST: "127.0.0.1",
+    PORT: String(port),
+    SHUTDOWN_GRACE_MS: "100",
+    TENANT_KEYS: "",
+  });
+
+  expect(result.code).toBe(1);
+  expect(result.signal).toBeNull();
+  expect(result.stdout).toBe("");
+  expect(result.stderr.trim()).toBe(
+    "Invalid runtime configuration: TENANT_KEYS",
+  );
+  await expect(fetch(`http://127.0.0.1:${port}/health`)).rejects.toThrow();
+});
+
+test("an invalid tenant registry fails without exposing its contents", async () => {
+  const port = await unusedPort();
+  const secret = "TENANT-REGISTRY-SECRET-SENTINEL";
+  const result = await runProductionServer({
+    HOST: "127.0.0.1",
+    PORT: String(port),
+    SHUTDOWN_GRACE_MS: "100",
+    TENANT_KEYS: `{"tenants":[{"id":"${secret}","name":"Broken","enabled":true,"roles":[{"id":"chat-user","enabled":true,"permissions":["chat.completions.create"]}],"keys":[]}]}`,
+  });
+
+  expect(result.code).toBe(1);
+  expect(result.signal).toBeNull();
+  expect(result.stdout).toBe("");
+  expect(result.stderr.trim()).toBe(
+    "Invalid runtime configuration: TENANT_KEYS (registry.tenants[0].keys)",
+  );
+  expect(result.stderr).not.toContain(secret);
+  await expect(fetch(`http://127.0.0.1:${port}/health`)).rejects.toThrow();
+});
+
+test("malformed tenant registry JSON fails before opening a listener", async () => {
+  const port = await unusedPort();
+  const result = await runProductionServer({
+    HOST: "127.0.0.1",
+    PORT: String(port),
+    SHUTDOWN_GRACE_MS: "100",
+    TENANT_KEYS: "{",
+  });
+
+  expect(result.code).toBe(1);
+  expect(result.signal).toBeNull();
+  expect(result.stdout).toBe("");
+  expect(result.stderr.trim()).toBe(
+    "Invalid runtime configuration: TENANT_KEYS (json)",
+  );
+  await expect(fetch(`http://127.0.0.1:${port}/health`)).rejects.toThrow();
+});
+
 test("an unavailable address fails without replacing its listener", async () => {
   const occupyingServer = createServer((_request, response) => {
     response.end("occupied");
@@ -149,6 +206,7 @@ test("an unavailable address fails without replacing its listener", async () => 
       HOST: "127.0.0.1",
       PORT: String(port),
       SHUTDOWN_GRACE_MS: "100",
+      TENANT_KEYS: TEST_TENANT_KEYS,
     });
 
     expect(result.code).toBe(1);

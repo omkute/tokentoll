@@ -1,13 +1,13 @@
 # tokenToll Documentation
 
-Milestones M1–M3 are implemented, verified, and archived; M4–M10 remain planning-only. This directory separates stable project context from change-specific OpenSpec work.
+Use this guide to find the project documents relevant to your task.
 
 ## Reading Guide
 
 - [Vision](vision.md): problem, mission, users, goals, and success criteria.
 - [Requirements](requirements.md): maintained functional and non-functional requirements with stable identifiers.
 - [Architecture](architecture.md): accepted boundaries, conceptual components, constraints, and known unknowns.
-- [Roadmap](roadmap.md): ten incremental, independently verifiable milestones.
+- [Roadmap and implementation status](roadmap.md#implementation-status): current milestone progress, active slices, and archive evidence.
 - [Glossary](glossary.md): canonical project terminology.
 - [ADRs](adr/README.md): accepted constraints and the status of architectural decisions.
 - [Traceability](traceability.md): mapping from `requirements.txt` to maintained documentation.
