@@ -4,6 +4,7 @@ import { createDeploymentCatalog } from "../src/domain/deployment-catalog.js";
 import {
   createDeploymentRouter,
   estimateContextTokens,
+  estimateRequestTokens,
 } from "../src/domain/deployment-eligibility.js";
 import type { ProviderAdapter } from "../src/domain/provider-adapter.js";
 import { createGenerationRequest } from "../src/domain/provider-contracts.js";
@@ -66,10 +67,12 @@ function router(
 const generation = {
   capabilities: ["generation"],
   contextTokens: 100,
+  request: request("Hello"),
 } as const;
 const streaming = {
   capabilities: ["generation", "streaming"],
   contextTokens: 100,
+  request: request("Hello"),
 } as const;
 
 describe("estimateContextTokens", () => {
@@ -95,6 +98,26 @@ describe("estimateContextTokens", () => {
 
   test("reserves 8192 output tokens when the limit is omitted", () => {
     expect(estimateContextTokens(request("Hello"))).toBe(8_201);
+  });
+});
+
+describe("estimateRequestTokens", () => {
+  test("uses UTF-8 byte length for multi-byte content", () => {
+    const tokens = estimateRequestTokens(request("é"));
+
+    expect(tokens.inputTokens).toBe(6);
+    expect(tokens.outputTokens).toBe(8_192);
+  });
+
+  test("uses the supplied output limit and reserves nothing extra", () => {
+    const tokens = estimateRequestTokens(request("Hello", 16));
+
+    expect(tokens.outputTokens).toBe(16);
+    expect(tokens.inputTokens).toBe(9);
+  });
+
+  test("reports zero cache-read tokens when no cache hit is known", () => {
+    expect(estimateRequestTokens(request("Hello")).cacheReadTokens).toBe(0);
   });
 });
 
@@ -151,33 +174,45 @@ describe("createDeploymentRouter", () => {
     ]).select({
       capabilities: ["generation"],
       contextTokens: estimateContextTokens(input),
+      request: input,
     });
 
     expect(selected?.deployment.deploymentId).toBe("exact");
   });
 
   test("rejects one token over the context boundary", () => {
-    const estimate = estimateContextTokens(request("Hello", 100));
+    const input = request("Hello", 100);
+    const estimate = estimateContextTokens(input);
     expect(
       router([
         deployment("too-small", { contextWindowTokens: estimate - 1 }),
-      ]).select({ capabilities: ["generation"], contextTokens: estimate }),
+      ]).select({
+        capabilities: ["generation"],
+        contextTokens: estimate,
+        request: input,
+      }),
     ).toBeUndefined();
   });
 
   test("reserves 8192 tokens when the output limit is omitted", () => {
-    const estimate = estimateContextTokens(request("Hello"));
+    const input = request("Hello");
+    const estimate = estimateContextTokens(input);
 
     expect(
       router([deployment("exact", { contextWindowTokens: estimate })]).select({
         capabilities: ["generation"],
         contextTokens: estimate,
+        request: input,
       })?.deployment.deploymentId,
     ).toBe("exact");
     expect(
       router([
         deployment("too-small", { contextWindowTokens: estimate - 1 }),
-      ]).select({ capabilities: ["generation"], contextTokens: estimate }),
+      ]).select({
+        capabilities: ["generation"],
+        contextTokens: estimate,
+        request: input,
+      }),
     ).toBeUndefined();
   });
 

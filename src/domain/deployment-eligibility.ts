@@ -67,19 +67,7 @@ export function estimateRequestCost(
 export interface DeploymentRequirements {
   readonly capabilities: readonly ModelCapability[];
   readonly contextTokens: number;
-  readonly request?: NormalizedGenerationRequest;
-  readonly messages?: readonly NormalizedMessage[];
-  readonly maxOutputTokens?: number;
-  readonly inputTokens?: number;
-  readonly outputTokens?: number;
-  readonly cacheReadTokens?: number;
-  readonly tokenEstimate?:
-    | RequestTokenEstimate
-    | {
-        readonly inputTokens: number;
-        readonly outputTokens: number;
-        readonly cacheReadTokens: number;
-      };
+  readonly request: NormalizedGenerationRequest;
 }
 
 export interface SelectedDeployment {
@@ -100,52 +88,12 @@ function supportsOperation(
     : typeof adapter.stream === "function";
 }
 
-function resolveRequirementTokens(
-  requirements: DeploymentRequirements,
-): RequestTokenEstimate {
-  if (requirements.request !== undefined) {
-    return estimateRequestTokens(requirements.request);
-  }
-  if (requirements.messages !== undefined) {
-    const request: NormalizedGenerationRequest = Object.freeze({
-      messages: requirements.messages,
-      ...(requirements.maxOutputTokens !== undefined
-        ? { maxOutputTokens: requirements.maxOutputTokens }
-        : {}),
-    });
-    return estimateRequestTokens(request);
-  }
-  if (
-    requirements.inputTokens !== undefined ||
-    requirements.outputTokens !== undefined ||
-    requirements.cacheReadTokens !== undefined
-  ) {
-    return Object.freeze({
-      inputTokens: requirements.inputTokens ?? 0,
-      outputTokens: requirements.outputTokens ?? DEFAULT_OUTPUT_TOKEN_ALLOWANCE,
-      cacheReadTokens: requirements.cacheReadTokens ?? 0,
-    });
-  }
-  if (requirements.tokenEstimate !== undefined) {
-    return Object.freeze({
-      inputTokens: requirements.tokenEstimate.inputTokens,
-      outputTokens: requirements.tokenEstimate.outputTokens,
-      cacheReadTokens: requirements.tokenEstimate.cacheReadTokens,
-    });
-  }
-  return Object.freeze({
-    inputTokens: 0,
-    outputTokens: DEFAULT_OUTPUT_TOKEN_ALLOWANCE,
-    cacheReadTokens: 0,
-  });
-}
-
 export function createDeploymentRouter(
   catalog: DeploymentCatalog,
 ): DeploymentRouter {
   return Object.freeze<DeploymentRouter>({
     select(requirements: DeploymentRequirements) {
-      const tokens = resolveRequirementTokens(requirements);
+      const tokens = estimateRequestTokens(requirements.request);
       let best:
         | {
             deployment: ModelDeployment;
