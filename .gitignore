@@ -1,0 +1,10 @@
+node_modules/
+dist/
+data/
+.env
+.env.local
+console/node_modules/
+console/.next/
+console/out/
+*.tsbuildinfo
+.DS_Store

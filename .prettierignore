@@ -1,0 +1,6 @@
+dist/
+node_modules/
+console/.next/
+console/node_modules/
+data/
+bun.lock

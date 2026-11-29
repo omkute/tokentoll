@@ -1,0 +1,50 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.3.14
+
+      - name: Install root dependencies
+        run: bun install
+
+      - name: Install console dependencies
+        run: |
+          if [ -f console/package.json ]; then
+            bun --cwd console install
+          fi
+
+      - name: Format check
+        run: bun run format:check
+
+      - name: Lint
+        run: bun run lint
+
+      - name: Typecheck
+        run: bun run typecheck
+
+      - name: Build and test
+        run: bun run test
+
+      - name: Console typecheck & build
+        run: |
+          if [ -f console/package.json ]; then
+            bun run console:typecheck
+            bun run console:build
+          fi
+
+      - name: Load-test smoke check (mock provider)
+        run: |
+          if [ -f scripts/benchmark.ts ]; then
+            bun run bench -- --requests 500 --concurrency 50
+          fi
