@@ -32,6 +32,7 @@ import {
 import { DomainValidationError } from "../domain/validation.js";
 import { normalizeProxyError, ProxyError } from "./proxy-errors.js";
 import { createTokenAccountingRecord } from "../domain/token-accounting.js";
+import { calculateTokenCost } from "../domain/deployment-pricing.js";
 
 declare module "fastify" {
   interface FastifyRequest {
@@ -393,6 +394,10 @@ export function registerChatCompletions(
                     createGenerationResponse(generatedResponse);
                   const tenantContext = request.tenantContext;
                   if (tenantContext !== null) {
+                    const cost = calculateTokenCost(
+                      deployment.prices,
+                      normalized.usage,
+                    );
                     request.tokenAccounting = createTokenAccountingRecord({
                       tenantId: tenantContext.tenantId,
                       keyId: tenantContext.keyId,
@@ -402,6 +407,7 @@ export function registerChatCompletions(
                       deploymentId: deployment.deploymentId,
                       stream: false,
                       usage: normalized.usage,
+                      ...(cost !== undefined ? { cost } : {}),
                     });
                   }
                   return reply.type("application/json").send(serialized);
@@ -553,6 +559,10 @@ export function registerChatCompletions(
                   (usage) => {
                     const tenantContext = request.tenantContext;
                     if (tenantContext === null) return;
+                    const cost =
+                      usage === undefined
+                        ? undefined
+                        : calculateTokenCost(deployment.prices, usage);
                     request.tokenAccounting = createTokenAccountingRecord({
                       tenantId: tenantContext.tenantId,
                       keyId: tenantContext.keyId,
@@ -562,6 +572,7 @@ export function registerChatCompletions(
                       deploymentId: deployment.deploymentId,
                       stream: true,
                       ...(usage !== undefined ? { usage } : {}),
+                      ...(cost !== undefined ? { cost } : {}),
                     });
                   },
                 );

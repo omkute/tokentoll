@@ -35,6 +35,7 @@ These decisions were accepted after their corresponding M6 OpenSpec changes were
 
 - [ADR-0010: Cost comparison model and deterministic tie-break](0010-cost-aware-routing.md)
 - [ADR-0012: Request-scoped in-memory token accounting seam](0012-request-scoped-token-accounting.md)
+- [ADR-0013: Configured post-completion cost with ceiling rounding and safe-integer bounds](0013-configured-post-completion-pricing.md)
 
 ### Deferred decisions
 

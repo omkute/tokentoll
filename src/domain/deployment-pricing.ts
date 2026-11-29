@@ -1,0 +1,71 @@
+import { isSupportedCurrency, type TokenPrices } from "./model-deployment.js";
+import type { NormalizedUsage } from "./provider-contracts.js";
+
+export interface TokenCost {
+  readonly currency: string;
+  readonly unit: "micros";
+  readonly totalMicros: number;
+}
+
+const MICROS_PER_MILLION_TOKENS = 1_000_000n;
+const CEILING_OFFSET = MICROS_PER_MILLION_TOKENS - 1n;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isSafeNonNegativeInteger(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
+function isValidPrices(prices: unknown): prices is TokenPrices {
+  if (!isRecord(prices)) return false;
+  if (!isSupportedCurrency(prices.currency)) return false;
+  if (prices.unit !== "micros_per_million_tokens") return false;
+  return (
+    isSafeNonNegativeInteger(prices.input) &&
+    isSafeNonNegativeInteger(prices.output) &&
+    isSafeNonNegativeInteger(prices.cacheRead)
+  );
+}
+
+function isValidUsage(usage: unknown): usage is NormalizedUsage {
+  if (!isRecord(usage)) return false;
+  if (
+    !isSafeNonNegativeInteger(usage.inputTokens) ||
+    !isSafeNonNegativeInteger(usage.outputTokens) ||
+    !isSafeNonNegativeInteger(usage.cacheReadTokens)
+  ) {
+    return false;
+  }
+  return usage.cacheReadTokens <= usage.inputTokens;
+}
+
+/**
+ * Prices validated usage with the selected deployment's validated rates.
+ *
+ * Non-cached input is charged at the input rate, cache-read input at the
+ * cache-read rate, and output at the output rate. The exact total is rounded up
+ * once to whole micros. Any inconsistent descriptor, malformed usage, or
+ * unrepresentable total produces no cost rather than a zero or an estimate.
+ */
+export function calculateTokenCost(
+  prices: TokenPrices,
+  usage: NormalizedUsage,
+): TokenCost | undefined {
+  if (!isValidPrices(prices) || !isValidUsage(usage)) return undefined;
+
+  const uncachedInputTokens = usage.inputTokens - usage.cacheReadTokens;
+  const numerator =
+    BigInt(uncachedInputTokens) * BigInt(prices.input) +
+    BigInt(usage.cacheReadTokens) * BigInt(prices.cacheRead) +
+    BigInt(usage.outputTokens) * BigInt(prices.output);
+  const totalMicros = (numerator + CEILING_OFFSET) / MICROS_PER_MILLION_TOKENS;
+  if (totalMicros > BigInt(Number.MAX_SAFE_INTEGER)) return undefined;
+
+  return Object.freeze({
+    currency: prices.currency,
+    unit: "micros" as const,
+    totalMicros: Number(totalMicros),
+  });
+}

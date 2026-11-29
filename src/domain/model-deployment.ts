@@ -224,6 +224,10 @@ const MODEL_CAPABILITIES = new Set<ModelCapability>([
   "streaming",
 ]);
 
+export function isSupportedCurrency(value: unknown): value is string {
+  return typeof value === "string" && SUPPORTED_CURRENCIES.has(value);
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -264,7 +268,7 @@ function createPrices(
 
   collectExtraKeys(input, PRICE_KEYS, "prices", invalidPaths);
   const currency = input.currency;
-  if (typeof currency !== "string" || !SUPPORTED_CURRENCIES.has(currency)) {
+  if (!isSupportedCurrency(currency)) {
     invalidPaths.push("prices.currency");
   }
   if (input.unit !== "micros_per_million_tokens") {
@@ -288,8 +292,7 @@ function createPrices(
   }
 
   if (
-    typeof currency !== "string" ||
-    !SUPPORTED_CURRENCIES.has(currency) ||
+    !isSupportedCurrency(currency) ||
     input.unit !== "micros_per_million_tokens" ||
     !validRates
   ) {

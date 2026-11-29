@@ -1,3 +1,4 @@
+import type { TokenCost } from "./deployment-pricing.js";
 import type { NormalizedUsage } from "./provider-contracts.js";
 
 export interface TokenAccountingRecord {
@@ -7,6 +8,7 @@ export interface TokenAccountingRecord {
   readonly deploymentId: string;
   readonly stream: boolean;
   readonly usage?: NormalizedUsage;
+  readonly cost?: TokenCost;
 }
 
 export interface CreateTokenAccountingRecordInput {
@@ -16,6 +18,7 @@ export interface CreateTokenAccountingRecordInput {
   readonly deploymentId: string;
   readonly stream: boolean;
   readonly usage?: NormalizedUsage;
+  readonly cost?: TokenCost;
 }
 
 export function createTokenAccountingRecord(
@@ -30,6 +33,15 @@ export function createTokenAccountingRecord(
           cacheReadTokens: input.usage.cacheReadTokens,
         });
 
+  const cost =
+    input.cost === undefined
+      ? undefined
+      : Object.freeze({
+          currency: input.cost.currency,
+          unit: input.cost.unit,
+          totalMicros: input.cost.totalMicros,
+        });
+
   return Object.freeze({
     tenantId: input.tenantId,
     keyId: input.keyId,
@@ -37,5 +49,6 @@ export function createTokenAccountingRecord(
     deploymentId: input.deploymentId,
     stream: input.stream,
     ...(usage !== undefined ? { usage } : {}),
+    ...(cost !== undefined ? { cost } : {}),
   });
 }
