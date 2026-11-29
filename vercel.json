@@ -3,15 +3,7 @@
   "services": {
     "app": {
       "root": ".",
-      "framework": "fastify",
-      "bindings": [
-        {
-          "type": "service",
-          "service": "console",
-          "format": "url",
-          "env": "CONSOLE_URL"
-        }
-      ]
+      "framework": "fastify"
     },
     "console": {
       "root": "console",
