@@ -122,6 +122,12 @@ function defaultBaseUrl(kind: ProviderKind): string {
       return "https://generativelanguage.googleapis.com/v1beta";
     case "ollama":
       return "http://localhost:11434";
+    case "anthropic":
+      return "https://api.anthropic.com/v1";
+    case "azure":
+      return "https://your-resource.openai.azure.com";
+    case "bedrock":
+      return "https://bedrock-runtime.us-east-1.amazonaws.com";
     case "mock":
       return "mock://local";
   }

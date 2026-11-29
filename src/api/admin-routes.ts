@@ -138,7 +138,13 @@ export function registerAdminRoutes(
             ? "https://generativelanguage.googleapis.com/v1beta"
             : kind === "ollama"
               ? "http://localhost:11434"
-              : "mock://local");
+              : kind === "anthropic"
+                ? "https://api.anthropic.com/v1"
+                : kind === "azure"
+                  ? "https://your-resource.openai.azure.com"
+                  : kind === "bedrock"
+                    ? "https://bedrock-runtime.us-east-1.amazonaws.com"
+                    : "mock://local");
 
       const result = await adapter.testConnection({
         apiKey,

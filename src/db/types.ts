@@ -1,4 +1,5 @@
-export type ProviderKind = "openai" | "gemini" | "ollama" | "mock";
+export type ProviderKind =
+  "openai" | "gemini" | "ollama" | "anthropic" | "azure" | "bedrock" | "mock";
 export type BudgetWindow = "daily" | "monthly" | "unlimited";
 export type UserStatus = "active" | "disabled";
 export type InviteDeliveryStatus =

@@ -1,4 +1,7 @@
 import type { ProviderConfigRecord, ProviderKind } from "../db/types.js";
+import { createAnthropicAdapter } from "./anthropic.js";
+import { createAzureOpenAiAdapter } from "./azure.js";
+import { createBedrockAdapter } from "./bedrock.js";
 import { createGeminiAdapter } from "./gemini.js";
 import { createMockAdapter } from "./mock.js";
 import { createOpenAiCompatibleAdapter } from "./openai-compatible.js";
@@ -23,6 +26,9 @@ export function createAdapterRegistry(): ReadonlyMap<
       createOpenAiCompatibleAdapter({ kind: "ollama", requireKey: false }),
     ],
     ["gemini", createGeminiAdapter()],
+    ["anthropic", createAnthropicAdapter()],
+    ["azure", createAzureOpenAiAdapter()],
+    ["bedrock", createBedrockAdapter()],
     ["mock", createMockAdapter()],
   ]);
 }
@@ -105,6 +111,21 @@ export function resolveCandidateProviders(
       if (gemini) {
         candidates.push({ config: gemini, model: bareModel });
         used.add("gemini");
+      }
+    } else if (bareModel.startsWith("claude-")) {
+      const anthropic = realEnabled.find((p) => p.provider === "anthropic");
+      if (anthropic) {
+        candidates.push({ config: anthropic, model: bareModel });
+        used.add("anthropic");
+      }
+    } else if (
+      bareModel.startsWith("amazon.") ||
+      bareModel.startsWith("meta.")
+    ) {
+      const bedrock = realEnabled.find((p) => p.provider === "bedrock");
+      if (bedrock) {
+        candidates.push({ config: bedrock, model: bareModel });
+        used.add("bedrock");
       }
     } else {
       const ollama = realEnabled.find((p) => p.provider === "ollama");

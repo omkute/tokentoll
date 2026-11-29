@@ -124,7 +124,10 @@ export default function LogsPage() {
         >
           <option value="">All Providers</option>
           <option value="openai">OpenAI</option>
+          <option value="anthropic">Anthropic</option>
           <option value="gemini">Google Gemini</option>
+          <option value="azure">Azure OpenAI</option>
+          <option value="bedrock">AWS Bedrock</option>
           <option value="ollama">Local Ollama</option>
           <option value="mock">Mock</option>
           <option value="cache">Cache</option>

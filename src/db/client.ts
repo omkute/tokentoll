@@ -559,6 +559,43 @@ export class SqliteGatewayStore implements GatewayStore {
         now,
       );
       insertProvider.run(
+        "prov-anthropic",
+        "anthropic",
+        "Anthropic",
+        "https://api.anthropic.com/v1",
+        0,
+        4,
+        JSON.stringify([
+          "claude-3-7-sonnet-20250219",
+          "claude-3-5-sonnet-20241022",
+          "claude-3-5-haiku-20241022",
+        ]),
+        now,
+      );
+      insertProvider.run(
+        "prov-azure",
+        "azure",
+        "Azure OpenAI",
+        "https://your-resource.openai.azure.com",
+        0,
+        5,
+        JSON.stringify(["gpt-4o", "gpt-4o-mini"]),
+        now,
+      );
+      insertProvider.run(
+        "prov-bedrock",
+        "bedrock",
+        "AWS Bedrock",
+        "https://bedrock-runtime.us-east-1.amazonaws.com",
+        0,
+        6,
+        JSON.stringify([
+          "anthropic.claude-3-5-sonnet-20241022-v2:0",
+          "amazon.nova-lite-v1:0",
+        ]),
+        now,
+      );
+      insertProvider.run(
         "prov-mock",
         "mock",
         "Mock Provider (Benchmarking)",

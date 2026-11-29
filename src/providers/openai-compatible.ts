@@ -242,6 +242,9 @@ export function isProviderKind(value: string): value is ProviderKind {
     value === "openai" ||
     value === "gemini" ||
     value === "ollama" ||
+    value === "anthropic" ||
+    value === "azure" ||
+    value === "bedrock" ||
     value === "mock"
   );
 }
