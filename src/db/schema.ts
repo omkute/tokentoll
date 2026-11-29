@@ -1,0 +1,121 @@
+export const SCHEMA_SQL = `
+CREATE TABLE IF NOT EXISTS roles (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL UNIQUE,
+  default_token_limit INTEGER,
+  budget_window TEXT NOT NULL DEFAULT 'monthly',
+  allowed_models_json TEXT NOT NULL DEFAULT '["*"]',
+  rate_limit_rpm INTEGER NOT NULL DEFAULT 60,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS users (
+  id TEXT PRIMARY KEY,
+  email TEXT NOT NULL UNIQUE,
+  name TEXT NOT NULL,
+  password_hash TEXT NOT NULL,
+  role_id TEXT NOT NULL REFERENCES roles(id),
+  is_admin INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'active',
+  token_limit_override INTEGER,
+  tokens_used INTEGER NOT NULL DEFAULT 0,
+  tokens_reserved INTEGER NOT NULL DEFAULT 0,
+  window_started_at TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS sessions (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  expires_at TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS invites (
+  id TEXT PRIMARY KEY,
+  email TEXT NOT NULL,
+  name TEXT NOT NULL,
+  role_id TEXT NOT NULL REFERENCES roles(id),
+  token_hash TEXT NOT NULL UNIQUE,
+  invite_url_preview TEXT NOT NULL,
+  delivery_status TEXT NOT NULL,
+  invited_by TEXT NOT NULL REFERENCES users(id),
+  expires_at TEXT NOT NULL,
+  accepted_at TEXT,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS provider_configs (
+  id TEXT PRIMARY KEY,
+  provider TEXT NOT NULL UNIQUE,
+  display_name TEXT NOT NULL,
+  encrypted_api_key TEXT,
+  key_last4 TEXT,
+  base_url TEXT,
+  enabled INTEGER NOT NULL DEFAULT 0,
+  priority INTEGER NOT NULL DEFAULT 10,
+  models_json TEXT NOT NULL DEFAULT '[]',
+  last_test_status TEXT,
+  last_tested_at TEXT,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS virtual_keys (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  key_prefix TEXT NOT NULL,
+  key_hash TEXT NOT NULL UNIQUE,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  allowed_models_json TEXT,
+  rate_limit_rpm INTEGER,
+  last_used_at TEXT,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS budget_requests (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  requested_tokens INTEGER NOT NULL,
+  reason TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending',
+  reviewed_by TEXT REFERENCES users(id),
+  reviewed_at TEXT,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS request_logs (
+  id TEXT PRIMARY KEY,
+  request_id TEXT NOT NULL,
+  trace_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  user_email TEXT NOT NULL,
+  role_name TEXT NOT NULL,
+  virtual_key_id TEXT,
+  provider TEXT NOT NULL,
+  model TEXT NOT NULL,
+  status_code INTEGER NOT NULL,
+  prompt_tokens INTEGER NOT NULL DEFAULT 0,
+  completion_tokens INTEGER NOT NULL DEFAULT 0,
+  total_tokens INTEGER NOT NULL DEFAULT 0,
+  latency_ms INTEGER NOT NULL DEFAULT 0,
+  gateway_overhead_ms INTEGER NOT NULL DEFAULT 0,
+  ttft_ms INTEGER,
+  cache_hit INTEGER NOT NULL DEFAULT 0,
+  failover_from TEXT,
+  retry_count INTEGER NOT NULL DEFAULT 0,
+  stream INTEGER NOT NULL DEFAULT 0,
+  error_message TEXT,
+  created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_request_logs_created ON request_logs(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_request_logs_user ON request_logs(user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_virtual_keys_user ON virtual_keys(user_id);
+
+CREATE TABLE IF NOT EXISTS gateway_settings (
+  key TEXT PRIMARY KEY,
+  value_json TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+`;
