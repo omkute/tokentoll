@@ -16,6 +16,7 @@ COPY src ./src
 COPY scripts ./scripts
 RUN bun run build
 COPY console ./console
+RUN mkdir -p console/public
 RUN cd console && bun run build
 
 # --- Gateway Production Runner ---
