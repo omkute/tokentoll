@@ -21,7 +21,7 @@ jobs:
       - name: Install console dependencies
         run: |
           if [ -f console/package.json ]; then
-            bun --cwd console install
+            bun install --cwd console
           fi
 
       - name: Format check
@@ -39,8 +39,8 @@ jobs:
       - name: Console typecheck & build
         run: |
           if [ -f console/package.json ]; then
-            bun run console:typecheck
             bun run console:build
+            bun run console:typecheck
           fi
 
       - name: Load-test smoke check (mock provider)

@@ -8,11 +8,20 @@ export default tseslint.config(
       "node_modules/**",
       "console/.next/**",
       "console/node_modules/**",
+      "console/next-env.d.ts",
       "data/**",
     ],
   },
   js.configs.recommended,
   ...tseslint.configs.recommended,
+  {
+    files: ["console/*.mjs"],
+    languageOptions: {
+      globals: {
+        process: "readonly",
+      },
+    },
+  },
   {
     files: ["src/**/*.ts", "test/**/*.ts", "scripts/**/*.ts"],
     rules: {

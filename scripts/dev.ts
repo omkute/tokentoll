@@ -10,7 +10,7 @@ const procs = [
 
 if (existsSync("console/package.json")) {
   procs.push(
-    Bun.spawn(["bun", "--cwd", "console", "run", "dev"], {
+    Bun.spawn(["bun", "run", "--cwd", "console", "dev"], {
       stdout: "inherit",
       stderr: "inherit",
       stdin: "inherit",

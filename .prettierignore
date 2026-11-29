@@ -2,5 +2,7 @@ dist/
 node_modules/
 console/.next/
 console/node_modules/
+console/next-env.d.ts
+console/bun.lock
 data/
 bun.lock
