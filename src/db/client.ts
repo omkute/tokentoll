@@ -363,6 +363,7 @@ export interface GatewayStore {
       readonly status: UserStatus;
       readonly tokenLimitOverride: number | null;
       readonly resetUsage: boolean;
+      readonly passwordHash: string;
     }>,
   ): MaybePromise<UserWithRole | null>;
   createSession(
@@ -769,6 +770,7 @@ export class SqliteGatewayStore implements GatewayStore {
       readonly status: UserStatus;
       readonly tokenLimitOverride: number | null;
       readonly resetUsage: boolean;
+      readonly passwordHash: string;
     }>,
   ): UserWithRole | null {
     const existing = this.getUserById(id);
@@ -780,7 +782,8 @@ export class SqliteGatewayStore implements GatewayStore {
       .prepare(
         `UPDATE users
          SET role_id = ?, status = ?, token_limit_override = ?,
-             tokens_used = ?, tokens_reserved = ?, window_started_at = ?
+             tokens_used = ?, tokens_reserved = ?, window_started_at = ?,
+             password_hash = ?
          WHERE id = ?`,
       )
       .run(
@@ -792,6 +795,7 @@ export class SqliteGatewayStore implements GatewayStore {
         patch.resetUsage ? 0 : existing.tokensUsed,
         patch.resetUsage ? 0 : existing.tokensReserved,
         patch.resetUsage ? now : existing.windowStartedAt,
+        patch.passwordHash ?? existing.passwordHash,
         id,
       );
     return this.getUserById(id);

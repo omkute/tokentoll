@@ -8,7 +8,9 @@ const nextConfig = {
     const apiUrl =
       process.env.GATEWAY_URL ||
       process.env.GATEWAY_API_URL ||
-      "http://127.0.0.1:3000";
+      (process.env.NODE_ENV === "production"
+        ? "http://gateway:3000"
+        : "http://127.0.0.1:3000");
     return [
       { source: "/api/:path*", destination: `${apiUrl}/api/:path*` },
       { source: "/v1/:path*", destination: `${apiUrl}/v1/:path*` },

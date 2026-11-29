@@ -515,6 +515,7 @@ export class PostgresGatewayStore implements GatewayStore {
       readonly status: UserStatus;
       readonly tokenLimitOverride: number | null;
       readonly resetUsage: boolean;
+      readonly passwordHash: string;
     }>,
   ): Promise<UserWithRole | null> {
     const existing = await this.getUserById(id);
@@ -525,8 +526,9 @@ export class PostgresGatewayStore implements GatewayStore {
     await this.pool.query(
       `UPDATE users
        SET role_id = $1, status = $2, token_limit_override = $3,
-           tokens_used = $4, tokens_reserved = $5, window_started_at = $6
-       WHERE id = $7`,
+           tokens_used = $4, tokens_reserved = $5, window_started_at = $6,
+           password_hash = $7
+       WHERE id = $8`,
       [
         patch.roleId ?? existing.roleId,
         patch.status ?? existing.status,
@@ -536,6 +538,7 @@ export class PostgresGatewayStore implements GatewayStore {
         patch.resetUsage ? 0 : existing.tokensUsed,
         patch.resetUsage ? 0 : existing.tokensReserved,
         patch.resetUsage ? now : existing.windowStartedAt,
+        patch.passwordHash ?? existing.passwordHash,
         id,
       ],
     );

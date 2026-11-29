@@ -5,7 +5,8 @@
   "scripts": {
     "dev": "next dev -p 3001",
     "build": "next build",
-    "start": "next start -p 3001",
+    "start": "bun start.mjs",
+    "start:next": "next start -p 3001",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

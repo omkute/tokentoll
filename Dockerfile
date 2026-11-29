@@ -43,6 +43,7 @@ COPY --from=builder /app/console/.next ./.next
 COPY --from=builder /app/console/package.json ./package.json
 COPY --from=builder /app/console/public ./public
 COPY --from=builder /app/console/proxy.ts ./proxy.ts
+COPY --from=builder /app/console/start.mjs ./start.mjs
 
 EXPOSE 3001
 CMD ["bun", "run", "start"]

@@ -51,25 +51,33 @@ export async function createGatewayApp(options?: {
     store = new SqliteGatewayStore(config.databasePath);
   }
 
-  if (config.seedDefaultAdmin && (await store.countUsers()) === 0) {
+  if (config.seedDefaultAdmin) {
     const adminRole = await store.getRoleByName("admin");
     if (adminRole) {
       const email = config.defaultAdminEmail;
       const pass = config.defaultAdminPassword;
-      const adminUser = await store.createUser({
-        email,
-        name: "Administrator",
-        passwordHash: hashPassword(pass),
-        roleId: adminRole.id,
-        isAdmin: true,
-      });
-      const initialKey = generateVirtualKey();
-      await store.createVirtualKey({
-        userId: adminUser.id,
-        name: "admin-default",
-        keyPrefix: initialKey.prefix,
-        keyHash: initialKey.hash,
-      });
+      const existing = await store.getUserByEmail(email);
+      if (!existing) {
+        const adminUser = await store.createUser({
+          email,
+          name: "Administrator",
+          passwordHash: hashPassword(pass),
+          roleId: adminRole.id,
+          isAdmin: true,
+        });
+        const initialKey = generateVirtualKey();
+        await store.createVirtualKey({
+          userId: adminUser.id,
+          name: "admin-default",
+          keyPrefix: initialKey.prefix,
+          keyHash: initialKey.hash,
+        });
+      } else {
+        await store.updateUser(existing.id, {
+          passwordHash: hashPassword(pass),
+          status: "active",
+        });
+      }
     }
   }
 
