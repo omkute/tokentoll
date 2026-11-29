@@ -1,0 +1,107 @@
+version: "3.9"
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: tokentoll-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: tokentoll
+      POSTGRES_PASSWORD: tokentoll_secret
+      POSTGRES_DB: tokentoll
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U tokentoll -d tokentoll"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    container_name: tokentoll-redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  gateway:
+    build:
+      context: .
+      target: gateway
+    container_name: tokentoll-gateway
+    restart: unless-stopped
+    environment:
+      PORT: "3000"
+      HOST: "0.0.0.0"
+      DATABASE_URL: "postgresql://tokentoll:tokentoll_secret@postgres:5432/tokentoll"
+      REDIS_URL: "redis://redis:6379"
+      APP_BASE_URL: "http://localhost:3001"
+      MASTER_ENCRYPTION_KEY: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+      SESSION_SECRET: "tokentoll_super_secret_session_key_32chars"
+      MAX_CONCURRENT_REQUESTS: "1024"
+    ports:
+      - "3000:3000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  console:
+    build:
+      context: .
+      target: console
+    container_name: tokentoll-console
+    restart: unless-stopped
+    environment:
+      PORT: "3001"
+      GATEWAY_URL: "http://gateway:3000"
+      GATEWAY_API_URL: "http://gateway:3000"
+    ports:
+      - "3001:3001"
+    depends_on:
+      - gateway
+
+  prometheus:
+    image: prom/prometheus:v2.51.0
+    container_name: tokentoll-prometheus
+    restart: unless-stopped
+    volumes:
+      - ./deploy/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    ports:
+      - "9090:9090"
+    depends_on:
+      - gateway
+
+  grafana:
+    image: grafana/grafana:10.4.0
+    container_name: tokentoll-grafana
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: admin
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - ./deploy/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./deploy/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana_data:/var/lib/grafana
+    ports:
+      - "3002:3000"
+    depends_on:
+      - prometheus
+
+volumes:
+  postgres_data:
+  redis_data:
+  prometheus_data:
+  grafana_data:

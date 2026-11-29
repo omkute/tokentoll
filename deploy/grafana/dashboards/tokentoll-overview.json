@@ -1,0 +1,125 @@
+{
+  "annotations": { "list": [] },
+  "editable": true,
+  "fiscalYearStartMonth": 0,
+  "graphTooltip": 1,
+  "id": null,
+  "links": [],
+  "liveNow": true,
+  "panels": [
+    {
+      "collapsed": false,
+      "gridPos": { "h": 8, "w": 8, "x": 0, "y": 0 },
+      "id": 1,
+      "title": "Throughput (RPS)",
+      "type": "timeseries",
+      "targets": [
+        {
+          "expr": "sum(rate(tokentoll_requests_total[1m]))",
+          "legendFormat": "Total RPS",
+          "refId": "A"
+        },
+        {
+          "expr": "sum(rate(tokentoll_requests_total{status=~\"2..\"}[1m]))",
+          "legendFormat": "2xx Success",
+          "refId": "B"
+        },
+        {
+          "expr": "sum(rate(tokentoll_requests_total{status=~\"[45]..\"}[1m]))",
+          "legendFormat": "Errors",
+          "refId": "C"
+        }
+      ]
+    },
+    {
+      "collapsed": false,
+      "gridPos": { "h": 8, "w": 8, "x": 8, "y": 0 },
+      "id": 2,
+      "title": "Latency Percentiles (p50 / p95 / p99)",
+      "type": "timeseries",
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.50, sum(rate(tokentoll_request_duration_seconds_bucket[1m])) by (le)) * 1000",
+          "legendFormat": "p50 (ms)",
+          "refId": "A"
+        },
+        {
+          "expr": "histogram_quantile(0.95, sum(rate(tokentoll_request_duration_seconds_bucket[1m])) by (le)) * 1000",
+          "legendFormat": "p95 (ms)",
+          "refId": "B"
+        },
+        {
+          "expr": "histogram_quantile(0.99, sum(rate(tokentoll_request_duration_seconds_bucket[1m])) by (le)) * 1000",
+          "legendFormat": "p99 (ms)",
+          "refId": "C"
+        }
+      ]
+    },
+    {
+      "collapsed": false,
+      "gridPos": { "h": 8, "w": 8, "x": 16, "y": 0 },
+      "id": 3,
+      "title": "Token Consumption (tokens/sec)",
+      "type": "timeseries",
+      "targets": [
+        {
+          "expr": "sum(rate(tokentoll_tokens_total{type=\"prompt\"}[1m]))",
+          "legendFormat": "Prompt Tokens/s",
+          "refId": "A"
+        },
+        {
+          "expr": "sum(rate(tokentoll_tokens_total{type=\"completion\"}[1m]))",
+          "legendFormat": "Completion Tokens/s",
+          "refId": "B"
+        }
+      ]
+    },
+    {
+      "collapsed": false,
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 8 },
+      "id": 4,
+      "title": "Cache Hit Rate (%)",
+      "type": "timeseries",
+      "targets": [
+        {
+          "expr": "(sum(rate(tokentoll_cache_hits_total[1m])) / sum(rate(tokentoll_requests_total[1m]))) * 100",
+          "legendFormat": "Cache Hit %",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "collapsed": false,
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 8 },
+      "id": 5,
+      "title": "Reliability & Circuit Breakers",
+      "type": "timeseries",
+      "targets": [
+        {
+          "expr": "sum(rate(tokentoll_circuit_breaker_open[1m]))",
+          "legendFormat": "Circuit Trips/min",
+          "refId": "A"
+        },
+        {
+          "expr": "sum(rate(tokentoll_rate_limited_total[1m]))",
+          "legendFormat": "Rate Limited/sec",
+          "refId": "B"
+        },
+        {
+          "expr": "sum(rate(tokentoll_budget_rejected_total[1m]))",
+          "legendFormat": "Budget Rejected/sec",
+          "refId": "C"
+        }
+      ]
+    }
+  ],
+  "refresh": "5s",
+  "schemaVersion": 39,
+  "tags": ["tokentoll", "ai-gateway", "llm"],
+  "time": { "from": "now-15m", "to": "now" },
+  "timepicker": {},
+  "timezone": "browser",
+  "title": "TokenToll AI Gateway Overview",
+  "uid": "tokentoll-overview",
+  "version": 1
+}

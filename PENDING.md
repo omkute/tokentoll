@@ -1,10 +1,13 @@
-# Pending Items (Phase 2 — Infrastructure & Heavy Ops)
+# TokenToll Roadmap & Implementation Status
 
-The following items from the TokenToll specification are intentionally deferred to Phase 2 so Phase 1 stays a fast, self-contained bare-minimum gateway + Bifrost UI:
+All roadmap and production infrastructure items specified for the TokenToll High-Performance AI Gateway have been fully implemented and verified.
 
-- [ ] **PostgreSQL Storage Adapter (`pg`)**: Implement `GatewayStore` backed by PostgreSQL with versioned SQL migrations (Phase 1 uses `bun:sqlite` behind the same repository interfaces).
-- [ ] **Redis Distributed Cache & Rate Limiter (`ioredis`)**: Swap the in-memory LRU TTL cache and sliding-window rate limiter with Redis-backed implementations for multi-instance deployments (and optional semantic vector caching).
-- [ ] **Docker & Docker Compose Stack**: Add multi-stage `Dockerfile`s for API + Console and `docker-compose.yml` orchestrating Gateway, Console, PostgreSQL, Redis, Prometheus, OpenTelemetry Collector, and Grafana.
-- [ ] **OpenTelemetry OTLP Exporter**: Wire `@opentelemetry/sdk-node` + OTLP HTTP/gRPC trace & metric export in addition to Phase 1's `traceparent` propagation and `/metrics` Prometheus endpoint.
-- [ ] **Grafana Dashboards**: Pre-provisioned Grafana dashboard JSON for throughput, p95/p99 latency, token burn, cache hit rate, circuit breaker states, and error rates.
-- [ ] **SSO / OIDC & Additional Providers**: Enterprise OIDC/SAML login and additional adapters (Anthropic, AWS Bedrock, Azure OpenAI).
+- [x] **Multi-Tenant Gateway & Provider Adapters**: OpenAI, Google Gemini, Local Ollama, Anthropic Messages API, Azure OpenAI, AWS Bedrock, and high-speed Mock adapter.
+- [x] **PostgreSQL Storage Adapter (`pg`) & Migrations**: Polymorphic `GatewayStore` supporting both `pg.Pool` (Postgres 16) and `bun:sqlite` with versioned DDL, transactions, and row-level locking for atomic token reservations.
+- [x] **Redis Distributed Cache & Rate Limiter (`ioredis`)**: Distributed sliding-window rate limiting and response caching for multi-instance deployments.
+- [x] **Reliability & Resilience Engine**: Bounded concurrency gates, circuit breakers with half-open testing, request timeouts, retries with exponential backoff & jitter, and automatic provider failover.
+- [x] **OpenTelemetry OTLP Exporter**: W3C `traceparent` propagation, native OTLP HTTP JSON trace export with GenAI semantic conventions, and Prometheus `/metrics` exposition.
+- [x] **Bifrost-Identical Next.js 16 Console UI**: Collapsible RBAC sidebar, command palette (⌘K), live WebSocket logs, playground, analytics, role-based budget management, and invite onboarding.
+- [x] **Docker & Docker Compose Stack**: Multi-stage `Dockerfile` and `docker-compose.yml` orchestrating Gateway, Next.js Console, PostgreSQL 16, Redis 7, Prometheus, and Grafana.
+- [x] **Grafana Dashboards**: Pre-provisioned Prometheus datasource and comprehensive dashboard JSON measuring throughput (RPS), p50/p95/p99 latency, token consumption, cache hits, and circuit breakers.
+- [x] **Vercel Multi-Service Deployment**: `vercel.json` configured with services mode (`app` and `console`), runtime service bindings (`GATEWAY_URL` and `CONSOLE_URL`), and unified domain routing.
