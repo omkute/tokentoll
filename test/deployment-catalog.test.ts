@@ -165,4 +165,28 @@ describe("createDeploymentCatalog", () => {
       ["credentials"],
     );
   });
+
+  test("rejects mixed currency", () => {
+    const second = deployment("second");
+    (second as { prices: { currency: string } }).prices.currency = "EUR";
+    expectInvalid(
+      {
+        deployments: [deployment("first"), second],
+        adapters: new Map([["mock", adapter()]]),
+      },
+      ["deployments[1].prices.currency"],
+    );
+  });
+
+  test("rejects mixed unit", () => {
+    const second = deployment("second");
+    (second as { prices: { unit: string } }).prices.unit = "tokens";
+    expectInvalid(
+      {
+        deployments: [deployment("first"), second],
+        adapters: new Map([["mock", adapter()]]),
+      },
+      ["deployments[1].prices.unit"],
+    );
+  });
 });

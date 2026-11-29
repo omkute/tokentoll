@@ -492,9 +492,17 @@ deployment declares `generation` and `streaming`, is enabled, and has a 131,072
 token context window, so every request accepted by the field table above remains
 eligible.
 
-Selection is deterministic: the first eligible deployment in catalog order is
-used, and order is the only operator preference until cost-aware routing is
-approved. A known model with no eligible deployment returns 503
+Selection is cost-aware: among eligible deployments, the one with the lowest
+estimated request cost is selected. The request-cost estimate uses input tokens
+equal to the sum of each message's UTF-8 byte length plus four tokens per
+message, output tokens equal to `max_completion_tokens` or 8192 when omitted,
+and zero cache-read tokens. All configured rates use `micros_per_million_tokens`
+in one consistent currency and unit per catalog. When estimated costs are equal,
+the deployment with the earliest validated catalog position wins; provider
+identity, request content beyond the estimate, randomness, and wall-clock time do
+not break ties. Health, availability, and circuit state default to available,
+healthy, and closed and do not exclude deployments in this slice. A known model
+with no eligible deployment returns 503
 `deployment_unavailable` before admission, consumes no admission permit, and
 invokes no adapter. An unknown model still returns 404 `model_not_found`.
 
@@ -637,7 +645,7 @@ the SSE error frame after a streaming response has committed.
 | 504  | `server_error`          | `upstream_timeout`          | Adapter timeout or request deadline           |
 
 Excluded from this milestone, as later roadmap scope: live providers,
-cost-aware routing, retries and fallback, circuit breaking, health and
+retries and fallback, circuit breaking, health and
 readiness signals, multi-node distributed storage, tenant or role CRUD APIs,
 key listing or read endpoints, teams, tenant quotas, telemetry, caching,
 guardrails, benchmarks, resumable streams, multiple choices, tool calls,

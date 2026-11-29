@@ -94,6 +94,21 @@ describe("createModelDeployment", () => {
       ["prices.providerRate", "prices.currency", "prices.unit"],
     );
   });
+
+  test("rejects an unsupported currency code", () => {
+    expectInvalidDeployment(
+      validDeployment({
+        prices: {
+          currency: "FOO",
+          unit: "micros_per_million_tokens",
+          input: 0,
+          output: 0,
+          cacheRead: 0,
+        },
+      }),
+      ["prices.currency"],
+    );
+  });
   test("keeps deployments distinct when adapter and provider model match", () => {
     const first = createModelDeployment(validDeployment());
     const second = createModelDeployment(

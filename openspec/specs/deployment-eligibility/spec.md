@@ -79,11 +79,21 @@ A deployment SHALL be eligible only when its declared context window is at least
 
 ### Requirement: Deterministic eligible selection
 
-The gateway SHALL select the first eligible deployment in catalog order. Catalog order is the explicit operator preference, and selection MUST NOT depend on prices, provider identity, request content, or any random or time-based value.
+The gateway SHALL evaluate capability, context, enablement, adapter operation, credential, and other eligibility facts before cost comparison. Among eligible deployments, selection SHALL use cost-aware routing based on configured token rates and deterministic tie-breaking. Eligibility SHALL NOT be bypassed because another deployment has a lower cost, and selection SHALL NOT depend on provider identity, request content beyond the documented estimate, randomness, or wall-clock time.
+
+#### Scenario: Eligibility precedes cost comparison
+
+- **WHEN** a lower-cost deployment is ineligible and a higher-cost deployment is eligible
+- **THEN** the higher-cost eligible deployment may be selected and the ineligible deployment is not
+
+#### Scenario: Equal estimated cost uses catalog position
+
+- **WHEN** two eligible deployments have the same estimated cost
+- **THEN** the deployment with the earliest validated catalog position is selected
 
 #### Scenario: Catalog order decides
 
-- **WHEN** more than one deployment is eligible for a request
+- **WHEN** more than one eligible deployment has the same estimated cost
 - **THEN** the earliest eligible deployment in catalog order is selected
 
 #### Scenario: Ineligible entries are skipped

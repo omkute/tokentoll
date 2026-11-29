@@ -353,7 +353,7 @@ The default process SHALL stream the fixed mock content as the deltas `Mock ` an
 
 ### Requirement: Deployment eligibility at the endpoint
 
-After request validation and model alias resolution, the endpoint SHALL evaluate the deployment catalog before admission and invoke only an eligible deployment's adapter. When no deployment is eligible, the endpoint SHALL return 503 `deployment_unavailable` with the fixed safe envelope, consume no admission permit, and invoke no adapter.
+After request validation and model alias resolution, the endpoint SHALL evaluate the deployment catalog for eligibility and then cost-aware selection before admission, and invoke only the selected eligible deployment's adapter. When no deployment is eligible, the endpoint SHALL return 503 `deployment_unavailable` with the fixed safe envelope, consume no admission permit, and invoke no adapter.
 
 #### Scenario: Ineligible targets are never invoked
 
@@ -374,6 +374,11 @@ After request validation and model alias resolution, the endpoint SHALL evaluate
 
 - **WHEN** a request names an unknown model alias while the catalog is non-empty
 - **THEN** the response remains 404 `model_not_found` rather than `deployment_unavailable`
+
+#### Scenario: Cost-aware selection is applied
+
+- **WHEN** multiple deployments are eligible for `mock-chat`
+- **THEN** the endpoint invokes the eligible deployment with the lowest estimated cost, using the deterministic tie-break when costs are equal
 
 ### Requirement: Provider credential failure classification
 

@@ -189,4 +189,182 @@ describe("createDeploymentRouter", () => {
       ]).select(generation),
     ).toBeUndefined();
   });
+
+  test("selects the eligible deployment with the lowest estimated cost", () => {
+    const selected = router([
+      deployment("expensive", {
+        prices: {
+          currency: "USD",
+          unit: "micros_per_million_tokens",
+          input: 0,
+          output: 200,
+          cacheRead: 0,
+        },
+      }),
+      deployment("cheap", {
+        prices: {
+          currency: "USD",
+          unit: "micros_per_million_tokens",
+          input: 0,
+          output: 100,
+          cacheRead: 0,
+        },
+      }),
+    ]).select(generation);
+
+    expect(selected?.deployment.deploymentId).toBe("cheap");
+  });
+
+  test("does not select an ineligible cheaper deployment", () => {
+    const selected = router([
+      deployment("cheap-disabled", {
+        enabled: false,
+        prices: {
+          currency: "USD",
+          unit: "micros_per_million_tokens",
+          input: 0,
+          output: 1,
+          cacheRead: 0,
+        },
+      }),
+      deployment("eligible", {
+        prices: {
+          currency: "USD",
+          unit: "micros_per_million_tokens",
+          input: 0,
+          output: 100,
+          cacheRead: 0,
+        },
+      }),
+    ]).select(generation);
+
+    expect(selected?.deployment.deploymentId).toBe("eligible");
+  });
+
+  test("breaks equal estimated cost by catalog position", () => {
+    const selected = router([deployment("first"), deployment("second")]).select(
+      generation,
+    );
+
+    expect(selected?.deployment.deploymentId).toBe("first");
+  });
+
+  test("does not use provider identity to break cost ties", () => {
+    const selected = router(
+      [
+        deployment("first", { adapterId: "z-provider" }),
+        deployment("second", { adapterId: "a-provider" }),
+      ],
+      new Map([
+        ["z-provider", adapter()],
+        ["a-provider", adapter()],
+      ]),
+    ).select(generation);
+
+    expect(selected?.deployment.deploymentId).toBe("first");
+  });
+
+  test("request content makes the lower input-rate deployment win", () => {
+    const requestInput = createGenerationRequest({
+      messages: [{ role: "user", content: "hello" }],
+    });
+    const selected = router([
+      deployment("input-expensive", {
+        prices: {
+          currency: "USD",
+          unit: "micros_per_million_tokens",
+          input: 10,
+          output: 0,
+          cacheRead: 0,
+        },
+      }),
+      deployment("input-cheap", {
+        prices: {
+          currency: "USD",
+          unit: "micros_per_million_tokens",
+          input: 1,
+          output: 0,
+          cacheRead: 0,
+        },
+      }),
+    ]).select({
+      capabilities: ["generation"],
+      contextTokens: estimateContextTokens(requestInput),
+      request: requestInput,
+    });
+
+    expect(selected?.deployment.deploymentId).toBe("input-cheap");
+  });
+
+  test("supplied output limit flips the cost winner", () => {
+    const cheapOutput = createGenerationRequest({
+      messages: [{ role: "user", content: "hi" }],
+      maxOutputTokens: 1,
+    });
+    const expensiveOutput = createGenerationRequest({
+      messages: [{ role: "user", content: "hi" }],
+      maxOutputTokens: 1000,
+    });
+
+    const first = router([
+      deployment("input-cheap-output-expensive", {
+        prices: {
+          currency: "USD",
+          unit: "micros_per_million_tokens",
+          input: 1,
+          output: 100,
+          cacheRead: 0,
+        },
+      }),
+      deployment("input-expensive-output-cheap", {
+        prices: {
+          currency: "USD",
+          unit: "micros_per_million_tokens",
+          input: 100,
+          output: 1,
+          cacheRead: 0,
+        },
+      }),
+    ]);
+
+    expect(
+      first.select({
+        capabilities: ["generation"],
+        contextTokens: estimateContextTokens(cheapOutput),
+        request: cheapOutput,
+      })?.deployment.deploymentId,
+    ).toBe("input-cheap-output-expensive");
+    expect(
+      first.select({
+        capabilities: ["generation"],
+        contextTokens: estimateContextTokens(expensiveOutput),
+        request: expensiveOutput,
+      })?.deployment.deploymentId,
+    ).toBe("input-expensive-output-cheap");
+  });
+
+  test("selection invokes no adapter methods", () => {
+    let generateCalls = 0;
+    let streamCalls = 0;
+    const countingAdapter: ProviderAdapter = {
+      async generate() {
+        generateCalls += 1;
+        throw new Error("not invoked");
+      },
+      async *stream() {
+        streamCalls += 1;
+        yield* [];
+      },
+    };
+    const selected = createDeploymentRouter(
+      createDeploymentCatalog({
+        deployments: [deployment("only")],
+        adapters: new Map([["mock", countingAdapter]]),
+      }),
+    ).select(generation);
+
+    expect(selected?.deployment.deploymentId).toBe("only");
+    expect(generateCalls).toBe(0);
+    expect(streamCalls).toBe(0);
+  });
 });

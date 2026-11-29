@@ -31,6 +31,10 @@ These decisions are explicitly mandated by `requirements.txt`; the ADRs record t
 
 These decisions were accepted after their corresponding M6 OpenSpec changes were implemented, reviewed, and archived.
 
+### Proposed decisions
+
+- [ADR-0010: Cost comparison model and deterministic tie-break](0010-cost-aware-routing.md)
+
 ### Deferred decisions
 
 - Exact OpenAI-compatible endpoints and fields.

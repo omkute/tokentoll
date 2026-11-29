@@ -245,6 +245,7 @@ export function registerChatCompletions(
             ? STREAMING_CAPABILITIES
             : GENERATION_CAPABILITIES,
           contextTokens: estimateContextTokens(parsed.request),
+          request: parsed.request,
         });
         if (selected === undefined)
           throw new ProxyError("deployment_unavailable");

@@ -69,6 +69,24 @@ export function createDeploymentCatalog(input: unknown): DeploymentCatalog {
     deployments.push(deployment);
   });
 
+  // Currency and unit consistency must be checked before adapter resolution
+  // diagnostics so mixed-rate catalogs fail with their rate path first.
+  if (deployments.length > 0) {
+    const reference = (deployments[0] as ModelDeployment).prices;
+    const inconsistentPaths: string[] = [];
+    deployments.forEach((deployment, index) => {
+      if (deployment.prices.currency !== reference.currency) {
+        inconsistentPaths.push(`deployments[${index}].prices.currency`);
+      }
+      if (deployment.prices.unit !== reference.unit) {
+        inconsistentPaths.push(`deployments[${index}].prices.unit`);
+      }
+    });
+    if (inconsistentPaths.length > 0) {
+      throw new DomainValidationError(inconsistentPaths);
+    }
+  }
+
   const adapters = input.adapters as ReadonlyMap<string, ProviderAdapter>;
   deployments.forEach((deployment, index) => {
     if (adapters.get(deployment.adapterId) === undefined) {
