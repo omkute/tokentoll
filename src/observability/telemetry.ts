@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import type { GatewayStore } from "../db/client.js";
 import type { RequestLogRecord } from "../db/types.js";
+import type { OtelExporter } from "./otel.js";
 
 export type LogListener = (log: RequestLogRecord) => void;
 
@@ -38,17 +39,31 @@ export function resolveTraceContext(
 export class TelemetryPipeline {
   private readonly queue: RequestLogRecord[] = [];
   private readonly listeners = new Set<LogListener>();
+  private readonly otelExporter: OtelExporter | null;
+  private readonly maxQueueSize: number;
   private timer: ReturnType<typeof setInterval> | null = null;
   private dropped = 0;
 
   constructor(
     private readonly store: GatewayStore,
-    private readonly maxQueueSize = 10_000,
+    otelExporterOrMaxQueue?: OtelExporter | number | null,
+    maxQueueOrInterval?: number,
     flushIntervalMs = 200,
   ) {
-    this.timer = setInterval(() => {
-      this.flush();
-    }, flushIntervalMs);
+    if (typeof otelExporterOrMaxQueue === "number") {
+      this.otelExporter = null;
+      this.maxQueueSize = otelExporterOrMaxQueue;
+      const interval = maxQueueOrInterval ?? flushIntervalMs;
+      this.timer = setInterval(() => {
+        this.flush();
+      }, interval);
+    } else {
+      this.otelExporter = otelExporterOrMaxQueue ?? null;
+      this.maxQueueSize = maxQueueOrInterval ?? 10_000;
+      this.timer = setInterval(() => {
+        this.flush();
+      }, flushIntervalMs);
+    }
     this.timer.unref?.();
   }
 
@@ -78,6 +93,9 @@ export class TelemetryPipeline {
     void Promise.resolve(this.store.insertRequestLogsBatch(batch)).catch(
       () => {},
     );
+    if (this.otelExporter) {
+      void this.otelExporter.exportBatch(batch).catch(() => {});
+    }
     return batch.length;
   }
 
@@ -87,6 +105,9 @@ export class TelemetryPipeline {
     }
     const batch = this.queue.splice(0, this.queue.length);
     await this.store.insertRequestLogsBatch(batch);
+    if (this.otelExporter) {
+      await this.otelExporter.exportBatch(batch);
+    }
     return batch.length;
   }
 
@@ -110,6 +131,7 @@ export class TelemetryPipeline {
       this.timer = null;
     }
     this.flush();
+    this.otelExporter?.close();
     this.listeners.clear();
   }
 }

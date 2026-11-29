@@ -29,6 +29,8 @@ export interface GatewayConfig {
   readonly responseCacheMaxEntries: number;
   readonly responseCacheTtlMs: number;
   readonly smtp?: SmtpEnvConfig;
+  readonly otelExporterOtlpEndpoint?: string;
+  readonly otelServiceName: string;
 }
 
 function parseIntInRange(
@@ -174,5 +176,9 @@ export function loadConfig(
       "RESPONSE_CACHE_TTL_MS",
     ),
     ...(smtp ? { smtp } : {}),
+    ...(env.OTEL_EXPORTER_OTLP_ENDPOINT?.trim()
+      ? { otelExporterOtlpEndpoint: env.OTEL_EXPORTER_OTLP_ENDPOINT.trim() }
+      : {}),
+    otelServiceName: env.OTEL_SERVICE_NAME?.trim() || "tokentoll-gateway",
   };
 }

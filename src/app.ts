@@ -10,6 +10,7 @@ import { SqliteGatewayStore, type GatewayStore } from "./db/client.js";
 import { PostgresGatewayStore } from "./db/postgres-client.js";
 import { registerGatewayRoutes } from "./gateway/proxy-routes.js";
 import { MetricsRegistry } from "./observability/metrics.js";
+import { OtelExporter } from "./observability/otel.js";
 import { TelemetryPipeline } from "./observability/telemetry.js";
 import { createAdapterRegistry } from "./providers/router.js";
 import type { NormalizedChatResponse } from "./providers/types.js";
@@ -49,7 +50,13 @@ export async function createGatewayApp(options?: {
     store = new SqliteGatewayStore(config.databasePath);
   }
 
-  const telemetry = new TelemetryPipeline(store);
+  const otelExporter = config.otelExporterOtlpEndpoint
+    ? new OtelExporter({
+        endpoint: config.otelExporterOtlpEndpoint,
+        serviceName: config.otelServiceName,
+      })
+    : null;
+  const telemetry = new TelemetryPipeline(store, otelExporter);
   const adapters = createAdapterRegistry();
   const concurrencyGate = new ConcurrencyGate(config.maxConcurrentRequests);
   const circuitBreakers = new CircuitBreakerRegistry({
