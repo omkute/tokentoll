@@ -102,6 +102,7 @@ curl http://127.0.0.1:3000/health
 | `SHUTDOWN_GRACE_MS`                         | `10000`              | A decimal integer from `1` through `60000` ms                                                                |
 | `REQUEST_TIMEOUT_MS`                        | `30000`              | A decimal integer from `1` through `300000` ms                                                               |
 | `TENANT_KEYS_FILE`                          | optional (in-memory) | A non-empty filesystem path (after trimming, without NUL bytes) to a JSON registry file                      |
+| `USAGE_TELEMETRY_FILE`                      | optional (disabled)  | A non-empty filesystem path (after trimming, without NUL bytes) to an append-only JSON Lines telemetry file  |
 | `TENANT_KEYS`                               | required if no file  | A strict JSON tenant, role, and virtual-key registry (used in memory or to bootstrap a file)                 |
 | `PROVIDER_CREDENTIALS_FILE`                 | optional             | A non-empty filesystem path (after trimming, without NUL bytes) to a versioned encrypted credential envelope |
 | `PROVIDER_CREDENTIALS_MASTER_KEYS`          | optional (with file) | A JSON object of 1–4 key IDs mapped to base64url 256-bit master keys                                         |
@@ -120,7 +121,9 @@ HTTP listener. When `TENANT_KEYS_FILE` is omitted, startup loads `TENANT_KEYS`
 in memory and refuses `POST /v1/keys*` lifecycle mutations with HTTP 503
 `key_lifecycle_unavailable`. Invalid configuration fails before the HTTP
 listener opens. `GET /health` reports process liveness only; it does not claim
-downstream readiness.
+downstream readiness. `USAGE_TELEMETRY_FILE` is validated with the same rules
+and opens an append-only telemetry file before the listener; omit it to disable
+telemetry entirely (see [Usage telemetry](#usage-telemetry)).
 
 ### Provider resilience
 
@@ -635,6 +638,57 @@ Precedence on this endpoint is fixed: 401 → 403 → 400/404/413/415 → 503
 while `deployment_unavailable` and `credential_unavailable` win over the
 budget because no price exists to reserve against. The response carries only
 the fixed envelope from the table below, and no budget value is logged.
+
+### Usage telemetry
+
+Completed generations leave the request path through one bounded, at-most-once
+pipeline to an optional append-only local file. Telemetry is disabled unless
+`USAGE_TELEMETRY_FILE` is set; when disabled, the process creates no queue,
+timer, handle, or file.
+
+- **Event.** Exactly one event is derived from each completed accounting
+  record, after the record exists. Failed, partial, aborted, timed-out,
+  disconnected, and shut-down requests create no record and therefore no
+  event. Each line is one JSON object with the fixed envelope
+  `{"version":1,"type":"usage"}` plus only the record's `tenantId`, `keyId`,
+  optional `teamId`, `deploymentId`, `stream`, optional `usage`, and optional
+  `cost`. Prompts, completions, messages, headers, credentials, and request
+  bodies never appear. Optional fields stay absent rather than defaulting to
+  zero; a present cost is copied verbatim and never repriced.
+- **Delivery.** Events enter a fixed-capacity FIFO queue of 1024 in enqueue
+  order and are written in batches of at most 64, flushing when a batch is full
+  or after 250 ms, whichever comes first. The pipeline keeps at most one write
+  in flight and uses one unref'd flush timer that exists only while work is
+  pending. Enqueueing is synchronous and performs no I/O; a slow or hung sink
+  never delays or alters a response, SSE frame, status code, header, or error
+  classification.
+- **Overload and failures.** Delivery is at-most-once: nothing is retried or
+  replayed. A full queue drops the newest event. A rejected batch is lost.
+  A serialized event above 8 KiB is dropped rather than written in part. Once
+  the file reaches 64 MiB, a batch that would exceed the cap is dropped whole
+  and counted; the gateway never truncates, rotates, or deletes the file.
+  Restart with a fresh or rotated file to resume appending from its current
+  size.
+- **Reconciliation.** The in-process snapshot exposes only the numeric
+  counters `enqueued`, `delivered`, `dropped`, `failed`, and `queued`
+  (`enqueued = delivered + dropped + failed + queued + in-flight`). Each failed
+  batch emits one fixed count-only diagnostic, and shutdown emits one
+  count-only summary such as
+  `Usage telemetry closed: enqueued=12 delivered=12 dropped=0 failed=0`.
+  No identifier, amount, path, prompt, completion, or credential is logged.
+- **Lifecycle.** The file is created with owner-only mode `0600` and opened
+  before the HTTP listener. An unopenable path fails startup with the fixed
+  diagnostic `Invalid runtime configuration: USAGE_TELEMETRY_FILE`, naming
+  only the variable. Shutdown stops enqueueing, cancels the flush timer, drains
+  the bounded remainder (at most 16 writes), and closes the sink once within
+  the existing `SHUTDOWN_GRACE_MS`; late events are dropped and counted.
+  Listener closure and exit-status behavior are unchanged.
+- **Enable and roll back.** Set `USAGE_TELEMETRY_FILE=/var/lib/tokentoll/usage.jsonl`
+  (a writable path) and restart. Inspect the file with standard JSON Lines
+  tools; each completed generation adds one line. To roll back, unset the
+  variable or revert the code and delete the file if it is no longer wanted;
+  the previous binary ignores the variable, the file is inert, and request
+  behavior is unchanged.
 
 ### Non-streaming example
 

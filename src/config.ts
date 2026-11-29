@@ -26,6 +26,7 @@ export interface RuntimeConfig {
   readonly shutdownGraceMs: number;
   readonly requestTimeoutMs: number;
   readonly tenantKeysFile?: string;
+  readonly usageTelemetryFile?: string;
   readonly providerCredentials?: ProviderCredentialsConfig;
   readonly resilience: ResilienceConfig;
 }
@@ -73,6 +74,7 @@ export type RuntimeConfigVariable =
   | "SHUTDOWN_GRACE_MS"
   | "REQUEST_TIMEOUT_MS"
   | "TENANT_KEYS_FILE"
+  | "USAGE_TELEMETRY_FILE"
   | "RESILIENCE_MAX_ATTEMPTS"
   | "RESILIENCE_FAILURE_THRESHOLD"
   | "RESILIENCE_FAILURE_WINDOW_MS"
@@ -232,6 +234,17 @@ export function loadRuntimeConfig(
     }
   }
 
+  const configuredUsageTelemetryFile = environment.USAGE_TELEMETRY_FILE;
+  let usageTelemetryFile: string | undefined;
+  if (configuredUsageTelemetryFile !== undefined) {
+    const trimmed = configuredUsageTelemetryFile.trim();
+    if (trimmed.length === 0 || trimmed.includes("\0")) {
+      invalidVariables.push("USAGE_TELEMETRY_FILE");
+    } else {
+      usageTelemetryFile = trimmed;
+    }
+  }
+
   const configuredResilienceMaxAttempts = environment.RESILIENCE_MAX_ATTEMPTS;
   const resilienceMaxAttempts =
     configuredResilienceMaxAttempts === undefined
@@ -335,6 +348,7 @@ export function loadRuntimeConfig(
     shutdownGraceMs,
     requestTimeoutMs,
     ...(tenantKeysFile !== undefined ? { tenantKeysFile } : {}),
+    ...(usageTelemetryFile !== undefined ? { usageTelemetryFile } : {}),
     ...(providerCredentials !== undefined ? { providerCredentials } : {}),
     resilience: Object.freeze({
       maxAttempts: resilienceMaxAttempts,

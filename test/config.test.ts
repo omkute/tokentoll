@@ -170,6 +170,39 @@ describe("loadRuntimeConfig", () => {
     },
   );
 
+  test("loads and trims USAGE_TELEMETRY_FILE", () => {
+    const config = loadRuntimeConfig({
+      USAGE_TELEMETRY_FILE: "  ./data/usage.jsonl \n",
+    });
+
+    expect(config.usageTelemetryFile).toBe("./data/usage.jsonl");
+    expect(Object.isFrozen(config)).toBe(true);
+  });
+
+  test("telemetry is disabled when USAGE_TELEMETRY_FILE is absent", () => {
+    const config = loadRuntimeConfig({});
+
+    expect("usageTelemetryFile" in config).toBe(false);
+  });
+
+  test.each(["", " ", "\t\n", "/tmp/usage\0.jsonl"])(
+    "rejects an empty or NUL-containing USAGE_TELEMETRY_FILE: %j",
+    (filePath) => {
+      try {
+        loadRuntimeConfig({ USAGE_TELEMETRY_FILE: filePath });
+        throw new Error("Expected runtime configuration to be rejected");
+      } catch (error) {
+        expect(error).toBeInstanceOf(RuntimeConfigError);
+        const configError = error as RuntimeConfigError;
+        expect(configError.invalidVariables).toEqual(["USAGE_TELEMETRY_FILE"]);
+        expect(configError.message).toBe(
+          "Invalid runtime configuration: USAGE_TELEMETRY_FILE",
+        );
+        expect(configError.message).not.toContain("/tmp/usage");
+      }
+    },
+  );
+
   test("reports multiple invalid supported variables together", () => {
     expectInvalid(
       {

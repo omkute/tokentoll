@@ -16,6 +16,11 @@ import {
   initializeProviderCredentialStore,
   ProviderCredentialConfigError,
 } from "./domain/provider-credentials.js";
+import { openUsageTelemetryFileSink } from "./domain/usage-telemetry-file-sink.js";
+import {
+  createUsageTelemetryPipeline,
+  type UsageTelemetryPipeline,
+} from "./domain/usage-telemetry.js";
 
 type ScheduleTimeout = (callback: () => void, delayMs: number) => unknown;
 type CancelTimeout = (handle: unknown) => void;
@@ -112,6 +117,22 @@ function installSignalHandlers(
   process.on("SIGTERM", handleSignal);
 }
 
+/**
+ * Opens the telemetry sink before any listener exists. A path that cannot be
+ * opened fails startup with a `RuntimeConfigError` naming only the variable;
+ * the path, contents, and accounting values never appear in the diagnostic.
+ */
+async function initializeUsageTelemetry(
+  filePath: string,
+): Promise<UsageTelemetryPipeline> {
+  try {
+    const sink = await openUsageTelemetryFileSink(filePath);
+    return createUsageTelemetryPipeline({ sink });
+  } catch {
+    throw new RuntimeConfigError(["USAGE_TELEMETRY_FILE"]);
+  }
+}
+
 export async function startServer(
   environment: RuntimeEnvironment = process.env,
 ): Promise<void> {
@@ -127,16 +148,31 @@ export async function startServer(
           filePath: config.providerCredentials.file,
           masterKeyRing: config.providerCredentials.masterKeyRing,
         });
-  const app = createApp({
-    requestTimeoutMs: config.requestTimeoutMs,
-    tenantRegistry,
-    tenantRegistrySource:
-      config.tenantKeysFile !== undefined
-        ? TENANT_KEYS_FILE_VARIABLE
-        : TENANT_KEYS_VARIABLE,
-    ...(credentialStore !== undefined ? { credentialStore } : {}),
-    resilience: config.resilience,
-  });
+  const usageTelemetry =
+    config.usageTelemetryFile === undefined
+      ? undefined
+      : await initializeUsageTelemetry(config.usageTelemetryFile);
+
+  let app: ReturnType<typeof createApp>;
+  try {
+    app = createApp({
+      requestTimeoutMs: config.requestTimeoutMs,
+      tenantRegistry,
+      tenantRegistrySource:
+        config.tenantKeysFile !== undefined
+          ? TENANT_KEYS_FILE_VARIABLE
+          : TENANT_KEYS_VARIABLE,
+      ...(credentialStore !== undefined ? { credentialStore } : {}),
+      ...(usageTelemetry !== undefined ? { usageTelemetry } : {}),
+      ...(config.usageTelemetryFile !== undefined
+        ? { usageTelemetryFile: config.usageTelemetryFile }
+        : {}),
+      resilience: config.resilience,
+    });
+  } catch (error) {
+    await usageTelemetry?.close().catch(() => undefined);
+    throw error;
+  }
 
   try {
     await app.listen({

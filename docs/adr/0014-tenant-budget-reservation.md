@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 ---
 
 # ADR-0014: Tenant-scoped in-memory budget reservation with conservative projection

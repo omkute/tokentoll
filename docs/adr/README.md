@@ -28,15 +28,16 @@ These decisions are explicitly mandated by `requirements.txt`; the ADRs record t
 - [ADR-0007: Persist virtual-key lifecycle via atomic file snapshots and tenant-scoped RBAC](0007-persistent-virtual-key-lifecycle.md)
 - [ADR-0008: Protect provider credentials with deployment-owned encrypted storage](0008-provider-credential-protection.md)
 - [ADR-0009: Tenant-scoped teams with membership derived from virtual keys](0009-tenant-scoped-teams.md)
+- [ADR-0014: Tenant-scoped in-memory budget reservation with conservative projection](0014-tenant-budget-reservation.md)
 
-These decisions were accepted after their corresponding M6 OpenSpec changes were implemented, reviewed, and archived.
+These decisions were accepted after their corresponding OpenSpec changes were implemented, reviewed, and archived.
 
 ### Proposed decisions
 
 - [ADR-0010: Cost comparison model and deterministic tie-break](0010-cost-aware-routing.md)
 - [ADR-0012: Request-scoped in-memory token accounting seam](0012-request-scoped-token-accounting.md)
 - [ADR-0013: Configured post-completion cost with ceiling rounding and safe-integer bounds](0013-configured-post-completion-pricing.md)
-- [ADR-0014: Tenant-scoped in-memory budget reservation with conservative projection](0014-tenant-budget-reservation.md)
+- [ADR-0015: Bounded asynchronous usage telemetry to an append-only JSONL file](0015-asynchronous-usage-telemetry.md)
 
 ### Deferred decisions
 

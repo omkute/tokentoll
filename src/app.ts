@@ -12,6 +12,10 @@ import {
   type TenantRegistrySourceVariable,
 } from "./domain/tenant-identity.js";
 import type { TokenAccountingRecord } from "./domain/token-accounting.js";
+import type {
+  UsageTelemetryPipeline,
+  UsageTelemetrySnapshot,
+} from "./domain/usage-telemetry.js";
 import {
   createCircuitRegistry,
   type CircuitRegistry,
@@ -26,7 +30,23 @@ declare module "fastify" {
   interface FastifyRequest {
     tokenAccounting: TokenAccountingRecord | null;
   }
+  interface FastifyInstance {
+    /** Enabled usage telemetry pipeline, or null when telemetry is disabled. */
+    usageTelemetry: UsageTelemetryPipeline | null;
+    /** Read-only numeric reconciliation snapshot; zeros when disabled. */
+    usageTelemetrySnapshot: () => UsageTelemetrySnapshot;
+  }
 }
+
+const DISABLED_USAGE_TELEMETRY_SNAPSHOT: UsageTelemetrySnapshot = Object.freeze(
+  {
+    enqueued: 0,
+    delivered: 0,
+    dropped: 0,
+    failed: 0,
+    queued: 0,
+  },
+);
 
 export interface CreateAppOptions {
   readonly tenantRegistry: TenantRegistry;
@@ -38,6 +58,7 @@ export interface CreateAppOptions {
   readonly requestTimeoutMs?: number;
   readonly resilience?: ResilienceConfig;
   readonly circuitRegistry?: CircuitRegistry;
+  readonly usageTelemetry?: UsageTelemetryPipeline;
 }
 
 /**
@@ -70,6 +91,13 @@ export function createApp(options: CreateAppOptions): FastifyInstance {
   app.decorateRequest("tenantContext", null);
   app.decorateRequest("authorizationDecision", null);
   app.decorateRequest("tokenAccounting", null);
+  const usageTelemetry = options.usageTelemetry ?? null;
+  app.decorate("usageTelemetry", usageTelemetry);
+  app.decorate("usageTelemetrySnapshot", () =>
+    usageTelemetry === null
+      ? DISABLED_USAGE_TELEMETRY_SNAPSHOT
+      : usageTelemetry.snapshot(),
+  );
   const mock = createMockChat();
   const adapters = new Map<string, ProviderAdapter>([
     ["mock", options.adapter ?? mock.adapter],
@@ -106,11 +134,13 @@ export function createApp(options: CreateAppOptions): FastifyInstance {
     options.requestTimeoutMs,
     circuitRegistry,
     resilience,
+    options.usageTelemetry,
   );
   registerKeys(app, options.tenantRegistry);
   registerTeams(app, options.tenantRegistry);
 
   app.addHook("onClose", async () => {
+    await options.usageTelemetry?.close();
     circuitRegistry.dispose();
   });
 

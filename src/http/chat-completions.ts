@@ -39,6 +39,7 @@ import { DomainValidationError } from "../domain/validation.js";
 import { normalizeProxyError, ProxyError } from "./proxy-errors.js";
 import { createTokenAccountingRecord } from "../domain/token-accounting.js";
 import type { TokenAccountingRecord } from "../domain/token-accounting.js";
+import type { UsageTelemetryPipeline } from "../domain/usage-telemetry.js";
 import {
   calculateProjectedCost,
   calculateTokenCost,
@@ -173,6 +174,7 @@ export function registerChatCompletions(
   requestTimeoutMs?: number,
   circuitRegistry?: CircuitRegistry,
   resilienceConfig?: ResilienceConfig,
+  usageTelemetry?: UsageTelemetryPipeline,
 ): void {
   const deadlineMs = requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
   const resilience = resilienceConfig ?? DEFAULT_RESILIENCE_CONFIG;
@@ -198,6 +200,20 @@ export function registerChatCompletions(
       return;
     }
     budgetLedger.settle(reservation, record.cost?.totalMicros);
+  }
+
+  /**
+   * Copies a completed record into the bounded telemetry queue once, from the
+   * outer finalization block. Synchronous, non-blocking, and defensive: no
+   * telemetry outcome can change the response or the reservation settlement.
+   */
+  function enqueueUsageTelemetry(record: TokenAccountingRecord | null): void {
+    if (record === null || usageTelemetry === undefined) return;
+    try {
+      usageTelemetry.enqueue(record);
+    } catch {
+      // Telemetry must never change request behavior.
+    }
   }
 
   function isRetryableError(error: unknown): boolean {
@@ -673,7 +689,9 @@ export function registerChatCompletions(
           }
         } finally {
           active--;
-          finalizeReservation(reservation, request.tokenAccounting);
+          const record = request.tokenAccounting;
+          finalizeReservation(reservation, record);
+          enqueueUsageTelemetry(record);
         }
       },
     );
