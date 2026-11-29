@@ -8,8 +8,8 @@ export function registerWsLogRoutes(
   store: GatewayStore,
   telemetry: TelemetryPipeline,
 ): void {
-  app.get("/api/ws/logs", { websocket: true }, (socket, request) => {
-    const user = authenticateSession(request, store);
+  app.get("/api/ws/logs", { websocket: true }, async (socket, request) => {
+    const user = await authenticateSession(request, store);
     if (!user) {
       socket.close(4001, "Unauthorized");
       return;

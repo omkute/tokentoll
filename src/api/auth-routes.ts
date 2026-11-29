@@ -20,8 +20,8 @@ export function registerAuthRoutes(
   store: GatewayStore,
 ): void {
   app.get("/api/auth/status", async (request) => {
-    const initialized = store.countUsers() > 0;
-    const user = authenticateSession(request, store);
+    const initialized = (await store.countUsers()) > 0;
+    const user = await authenticateSession(request, store);
     return {
       initialized,
       user: user ? sanitizeUser(user) : null,
@@ -29,7 +29,7 @@ export function registerAuthRoutes(
   });
 
   app.post("/api/auth/setup", async (request, reply) => {
-    if (store.countUsers() > 0) {
+    if ((await store.countUsers()) > 0) {
       return reply.code(409).send({ error: "Gateway already initialized" });
     }
     const body = request.body as {
@@ -49,12 +49,12 @@ export function registerAuthRoutes(
       });
     }
 
-    const adminRole = store.getRoleByName("admin");
+    const adminRole = await store.getRoleByName("admin");
     if (!adminRole) {
       return reply.code(500).send({ error: "Admin role missing" });
     }
 
-    const user = store.createUser({
+    const user = await store.createUser({
       email,
       name,
       passwordHash: hashPassword(password),
@@ -63,7 +63,7 @@ export function registerAuthRoutes(
     });
 
     const initialKey = generateVirtualKey();
-    store.createVirtualKey({
+    await store.createVirtualKey({
       userId: user.id,
       name: "admin-default",
       keyPrefix: initialKey.prefix,
@@ -72,7 +72,7 @@ export function registerAuthRoutes(
 
     const rawSession = generateOpaqueToken(32);
     const expiresAt = new Date(Date.now() + SESSION_TTL_MS).toISOString();
-    store.createSession(hashToken(rawSession), user.id, expiresAt);
+    await store.createSession(hashToken(rawSession), user.id, expiresAt);
     setSessionCookie(reply, rawSession);
 
     return reply.code(201).send({
@@ -86,7 +86,7 @@ export function registerAuthRoutes(
     const email = body?.email?.trim().toLowerCase() ?? "";
     const password = body?.password ?? "";
 
-    const user = store.getUserByEmail(email);
+    const user = await store.getUserByEmail(email);
     if (!user || !verifyPassword(password, user.passwordHash)) {
       return reply.code(401).send({ error: "Invalid email or password" });
     }
@@ -96,7 +96,7 @@ export function registerAuthRoutes(
 
     const rawSession = generateOpaqueToken(32);
     const expiresAt = new Date(Date.now() + SESSION_TTL_MS).toISOString();
-    store.createSession(hashToken(rawSession), user.id, expiresAt);
+    await store.createSession(hashToken(rawSession), user.id, expiresAt);
     setSessionCookie(reply, rawSession);
 
     return { user: sanitizeUser(user) };
@@ -105,14 +105,14 @@ export function registerAuthRoutes(
   app.post("/api/auth/logout", async (request, reply) => {
     const cookieVal = request.cookies?.[SESSION_COOKIE_NAME];
     if (cookieVal) {
-      store.deleteSession(hashToken(cookieVal));
+      await store.deleteSession(hashToken(cookieVal));
     }
     reply.clearCookie(SESSION_COOKIE_NAME, { path: "/" });
     return { ok: true };
   });
 
   app.get("/api/auth/me", async (request, reply) => {
-    const user = authenticateSession(request, store);
+    const user = await authenticateSession(request, store);
     if (!user) {
       return reply.code(401).send({ error: "Not authenticated" });
     }
@@ -122,7 +122,7 @@ export function registerAuthRoutes(
   app.get<{ Params: { token: string } }>(
     "/api/auth/invite/:token",
     async (request, reply) => {
-      const invite = store.getInviteByTokenHash(
+      const invite = await store.getInviteByTokenHash(
         hashToken(request.params.token),
       );
       if (!invite) {
@@ -133,7 +133,7 @@ export function registerAuthRoutes(
         !expired &&
         invite.deliveryStatus !== "accepted" &&
         invite.deliveryStatus !== "revoked";
-      const role = store.getRoleById(invite.roleId);
+      const role = await store.getRoleById(invite.roleId);
       return {
         email: invite.email,
         name: invite.name,
@@ -161,7 +161,7 @@ export function registerAuthRoutes(
       });
     }
 
-    const invite = store.getInviteByTokenHash(hashToken(rawToken));
+    const invite = await store.getInviteByTokenHash(hashToken(rawToken));
     if (!invite) {
       return reply.code(404).send({ error: "Invite not found" });
     }
@@ -172,23 +172,23 @@ export function registerAuthRoutes(
     ) {
       return reply.code(400).send({ error: "Invite is no longer active" });
     }
-    if (store.getUserByEmail(invite.email)) {
+    if (await store.getUserByEmail(invite.email)) {
       return reply
         .code(409)
         .send({ error: "Account already exists for this email" });
     }
 
-    const user = store.createUser({
+    const user = await store.createUser({
       email: invite.email,
       name: body?.name?.trim() || invite.name,
       passwordHash: hashPassword(password),
       roleId: invite.roleId,
       isAdmin: invite.roleName === "admin",
     });
-    store.markInviteAccepted(invite.id);
+    await store.markInviteAccepted(invite.id);
 
     const initialKey = generateVirtualKey();
-    store.createVirtualKey({
+    await store.createVirtualKey({
       userId: user.id,
       name: "default-employee-key",
       keyPrefix: initialKey.prefix,
@@ -197,7 +197,7 @@ export function registerAuthRoutes(
 
     const rawSession = generateOpaqueToken(32);
     const expiresAt = new Date(Date.now() + SESSION_TTL_MS).toISOString();
-    store.createSession(hashToken(rawSession), user.id, expiresAt);
+    await store.createSession(hashToken(rawSession), user.id, expiresAt);
     setSessionCookie(reply, rawSession);
 
     return reply.code(201).send({

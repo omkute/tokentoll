@@ -104,7 +104,10 @@ export function loadConfig(
   return {
     host: env.HOST?.trim() || "0.0.0.0",
     port: parseIntInRange(env.PORT, 3000, 1, 65535, "PORT"),
-    appBaseUrl: env.APP_BASE_URL?.trim() || "http://localhost:3001",
+    appBaseUrl:
+      env.CONSOLE_URL?.trim() ||
+      env.APP_BASE_URL?.trim() ||
+      "http://localhost:3001",
     databasePath: env.DATABASE_PATH?.trim() || "./data/gateway.db",
     ...(env.DATABASE_URL?.trim()
       ? { databaseUrl: env.DATABASE_URL.trim() }

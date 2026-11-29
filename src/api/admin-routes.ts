@@ -5,8 +5,7 @@ import type { BudgetWindow, ProviderKind, UserStatus } from "../db/types.js";
 import { sendInviteEmail } from "../email/mailer.js";
 import type { MetricsRegistry } from "../observability/metrics.js";
 import type { TelemetryPipeline } from "../observability/telemetry.js";
-import { isProviderKind } from "../providers/openai-compatible.js";
-import type { ProviderAdapter } from "../providers/types.js";
+import type { AdapterRegistry } from "../providers/router.js";
 import type { CircuitBreakerRegistry } from "../reliability/circuit-breaker.js";
 import {
   decryptSecret,
@@ -23,15 +22,18 @@ import {
   sanitizeUser,
 } from "./auth-helpers.js";
 
-function computePercentile(sorted: readonly number[], p: number): number {
-  if (sorted.length === 0) {
-    return 0;
-  }
-  const idx = Math.min(
-    sorted.length - 1,
-    Math.max(0, Math.ceil((p / 100) * sorted.length) - 1),
-  );
-  return Math.round((sorted[idx] ?? 0) * 100) / 100;
+const VALID_PROVIDERS: readonly ProviderKind[] = [
+  "openai",
+  "gemini",
+  "ollama",
+  "anthropic",
+  "azure",
+  "bedrock",
+  "mock",
+];
+
+function isProviderKind(value: string): value is ProviderKind {
+  return VALID_PROVIDERS.includes(value as ProviderKind);
 }
 
 export function registerAdminRoutes(
@@ -39,7 +41,7 @@ export function registerAdminRoutes(
   deps: {
     readonly config: GatewayConfig;
     readonly store: GatewayStore;
-    readonly adapters: ReadonlyMap<ProviderKind, ProviderAdapter>;
+    readonly adapters: AdapterRegistry;
     readonly circuitBreakers: CircuitBreakerRegistry;
     readonly metrics: MetricsRegistry;
     readonly telemetry: TelemetryPipeline;
@@ -48,11 +50,12 @@ export function registerAdminRoutes(
   const { config, store, adapters, circuitBreakers } = deps;
 
   app.get("/api/admin/providers", async (request, reply) => {
-    if (!requireAdminUser(request, reply, store)) {
+    if (!(await requireAdminUser(request, reply, store))) {
       return;
     }
+    const providers = await store.listProviders();
     return {
-      items: store.listProviders().map(sanitizeProvider),
+      items: providers.map(sanitizeProvider),
       circuits: circuitBreakers.snapshot(),
     };
   });
@@ -60,14 +63,14 @@ export function registerAdminRoutes(
   app.put<{ Params: { provider: string } }>(
     "/api/admin/providers/:provider",
     async (request, reply) => {
-      if (!requireAdminUser(request, reply, store)) {
+      if (!(await requireAdminUser(request, reply, store))) {
         return;
       }
       const kind = request.params.provider;
       if (!isProviderKind(kind)) {
         return reply.code(400).send({ error: "Unsupported provider" });
       }
-      const existing = store.getProviderByKind(kind);
+      const existing = await store.getProviderByKind(kind);
       const body = request.body as {
         displayName?: string;
         apiKey?: string | null;
@@ -91,7 +94,7 @@ export function registerAdminRoutes(
         keyLast4 = getSecretLast4(body.apiKey);
       }
 
-      const updated = store.upsertProvider({
+      const updated = await store.upsertProvider({
         provider: kind,
         displayName: body?.displayName?.trim() || existing?.displayName || kind,
         ...(encryptedApiKey !== undefined ? { encryptedApiKey } : {}),
@@ -111,14 +114,14 @@ export function registerAdminRoutes(
   app.post<{ Params: { provider: string } }>(
     "/api/admin/providers/:provider/test",
     async (request, reply) => {
-      if (!requireAdminUser(request, reply, store)) {
+      if (!(await requireAdminUser(request, reply, store))) {
         return;
       }
       const kind = request.params.provider;
       if (!isProviderKind(kind)) {
         return reply.code(400).send({ error: "Unsupported provider" });
       }
-      const prov = store.getProviderByKind(kind);
+      const prov = await store.getProviderByKind(kind);
       const adapter = adapters.get(kind);
       if (!prov || !adapter) {
         return reply.code(404).send({ error: "Provider not found" });
@@ -151,7 +154,7 @@ export function registerAdminRoutes(
         baseUrl,
         signal: AbortSignal.timeout(10_000),
       });
-      store.updateProviderTestStatus(
+      await store.updateProviderTestStatus(
         kind,
         result.ok ? `ok: ${result.message}` : `error: ${result.message}`,
         new Date().toISOString(),
@@ -161,14 +164,14 @@ export function registerAdminRoutes(
   );
 
   app.get("/api/admin/roles", async (request, reply) => {
-    if (!requireAdminUser(request, reply, store)) {
+    if (!(await requireAdminUser(request, reply, store))) {
       return;
     }
-    return { items: store.listRoles() };
+    return { items: await store.listRoles() };
   });
 
   app.post("/api/admin/roles", async (request, reply) => {
-    if (!requireAdminUser(request, reply, store)) {
+    if (!(await requireAdminUser(request, reply, store))) {
       return;
     }
     const body = request.body as {
@@ -183,11 +186,11 @@ export function registerAdminRoutes(
     if (!name || !/^[a-z0-9-_]{2,32}$/.test(name)) {
       return reply.code(400).send({ error: "Invalid role name" });
     }
-    if (store.getRoleByName(name)) {
+    if (await store.getRoleByName(name)) {
       return reply.code(409).send({ error: "Role already exists" });
     }
 
-    const created = store.createRole({
+    const created = await store.createRole({
       name,
       defaultTokenLimit:
         body?.defaultTokenLimit !== undefined
@@ -203,7 +206,7 @@ export function registerAdminRoutes(
   app.patch<{ Params: { id: string } }>(
     "/api/admin/roles/:id",
     async (request, reply) => {
-      if (!requireAdminUser(request, reply, store)) {
+      if (!(await requireAdminUser(request, reply, store))) {
         return;
       }
       const body = request.body as {
@@ -213,7 +216,7 @@ export function registerAdminRoutes(
         rateLimitRpm?: number;
       } | null;
 
-      const updated = store.updateRole(request.params.id, {
+      const updated = await store.updateRole(request.params.id, {
         ...(body?.defaultTokenLimit !== undefined
           ? { defaultTokenLimit: body.defaultTokenLimit }
           : {}),
@@ -235,16 +238,17 @@ export function registerAdminRoutes(
   );
 
   app.get("/api/admin/users", async (request, reply) => {
-    if (!requireAdminUser(request, reply, store)) {
+    if (!(await requireAdminUser(request, reply, store))) {
       return;
     }
-    return { items: store.listUsers().map(sanitizeUser) };
+    const users = await store.listUsers();
+    return { items: users.map(sanitizeUser) };
   });
 
   app.patch<{ Params: { id: string } }>(
     "/api/admin/users/:id",
     async (request, reply) => {
-      if (!requireAdminUser(request, reply, store)) {
+      if (!(await requireAdminUser(request, reply, store))) {
         return;
       }
       const body = request.body as {
@@ -254,7 +258,7 @@ export function registerAdminRoutes(
         resetUsage?: boolean;
       } | null;
 
-      const updated = store.updateUser(request.params.id, {
+      const updated = await store.updateUser(request.params.id, {
         ...(body?.roleId !== undefined ? { roleId: body.roleId } : {}),
         ...(body?.status !== undefined ? { status: body.status } : {}),
         ...(body?.tokenLimitOverride !== undefined
@@ -272,14 +276,15 @@ export function registerAdminRoutes(
   );
 
   app.get("/api/admin/invites", async (request, reply) => {
-    if (!requireAdminUser(request, reply, store)) {
+    if (!(await requireAdminUser(request, reply, store))) {
       return;
     }
-    return { items: store.listInvites().map(sanitizeInvite) };
+    const invites = await store.listInvites();
+    return { items: invites.map(sanitizeInvite) };
   });
 
   app.post("/api/admin/invites", async (request, reply) => {
-    const admin = requireAdminUser(request, reply, store);
+    const admin = await requireAdminUser(request, reply, store);
     if (!admin) {
       return;
     }
@@ -294,15 +299,15 @@ export function registerAdminRoutes(
     if (!email.includes("@")) {
       return reply.code(400).send({ error: "Valid email is required" });
     }
-    if (store.getUserByEmail(email)) {
+    if (await store.getUserByEmail(email)) {
       return reply
         .code(409)
         .send({ error: "User with this email already exists" });
     }
 
     const role =
-      (body?.roleId ? store.getRoleById(body.roleId) : null) ??
-      store.getRoleByName("engineer");
+      (body?.roleId ? await store.getRoleById(body.roleId) : null) ??
+      (await store.getRoleByName("engineer"));
     if (!role) {
       return reply.code(400).send({ error: "Role not found" });
     }
@@ -321,7 +326,7 @@ export function registerAdminRoutes(
     const expiresAt = new Date(
       Date.now() + 7 * 24 * 60 * 60 * 1000,
     ).toISOString();
-    const invite = store.createInvite({
+    const invite = await store.createInvite({
       email,
       name,
       roleId: role.id,
@@ -341,25 +346,25 @@ export function registerAdminRoutes(
   app.delete<{ Params: { id: string } }>(
     "/api/admin/invites/:id",
     async (request, reply) => {
-      if (!requireAdminUser(request, reply, store)) {
+      if (!(await requireAdminUser(request, reply, store))) {
         return;
       }
-      store.revokeInvite(request.params.id);
+      await store.revokeInvite(request.params.id);
       return { ok: true };
     },
   );
 
   app.get("/api/admin/budget-requests", async (request, reply) => {
-    if (!requireAdminUser(request, reply, store)) {
+    if (!(await requireAdminUser(request, reply, store))) {
       return;
     }
-    return { items: store.listBudgetRequests() };
+    return { items: await store.listBudgetRequests() };
   });
 
   app.post<{ Params: { id: string } }>(
     "/api/admin/budget-requests/:id/resolve",
     async (request, reply) => {
-      const admin = requireAdminUser(request, reply, store);
+      const admin = await requireAdminUser(request, reply, store);
       if (!admin) {
         return;
       }
@@ -372,7 +377,7 @@ export function registerAdminRoutes(
           .code(400)
           .send({ error: "decision must be 'approved' or 'denied'" });
       }
-      const resolved = store.resolveBudgetRequest({
+      const resolved = await store.resolveBudgetRequest({
         id: request.params.id,
         status: body.decision,
         reviewedBy: admin.id,
@@ -390,19 +395,20 @@ export function registerAdminRoutes(
   );
 
   app.get("/api/admin/analytics", async (request, reply) => {
-    if (!requireAdminUser(request, reply, store)) {
+    if (!(await requireAdminUser(request, reply, store))) {
       return;
     }
     deps.telemetry.flush();
+    const summary = await store.getAnalyticsSummary();
     return {
-      summary: store.getAnalyticsSummary(),
+      summary,
       circuits: circuitBreakers.snapshot(),
       telemetry: deps.telemetry.stats(),
     };
   });
 
   app.get("/api/admin/logs", async (request, reply) => {
-    if (!requireAdminUser(request, reply, store)) {
+    if (!(await requireAdminUser(request, reply, store))) {
       return;
     }
     deps.telemetry.flush();
@@ -414,7 +420,7 @@ export function registerAdminRoutes(
       limit?: string;
       offset?: string;
     };
-    return store.queryLogs({
+    return await store.queryLogs({
       ...(query.provider ? { provider: query.provider } : {}),
       ...(query.model ? { model: query.model } : {}),
       ...(query.statusGroup ? { statusGroup: query.statusGroup } : {}),
@@ -425,10 +431,10 @@ export function registerAdminRoutes(
   });
 
   app.get("/api/admin/settings", async (request, reply) => {
-    if (!requireAdminUser(request, reply, store)) {
+    if (!(await requireAdminUser(request, reply, store))) {
       return;
     }
-    const dbSmtp = store.getSmtpSettings();
+    const dbSmtp = await store.getSmtpSettings();
     const activeSmtp = dbSmtp ?? config.smtp;
     return {
       masterKeyAutoGenerated: config.masterKeyAutoGenerated,
@@ -458,7 +464,7 @@ export function registerAdminRoutes(
   });
 
   app.put("/api/admin/settings/smtp", async (request, reply) => {
-    if (!requireAdminUser(request, reply, store)) {
+    if (!(await requireAdminUser(request, reply, store))) {
       return;
     }
     const body = request.body as {
@@ -470,14 +476,14 @@ export function registerAdminRoutes(
       from?: string;
     } | null;
 
-    const existing = store.getSmtpSettings();
+    const existing = await store.getSmtpSettings();
     const host = body?.host?.trim() ?? "";
     const encryptedPass =
       body?.pass && body.pass.length > 0
         ? encryptSecret(body.pass, config.masterEncryptionKey)
         : (existing?.encryptedPass ?? null);
 
-    store.saveSmtpSettings({
+    await store.saveSmtpSettings({
       host,
       port: Number(body?.port ?? 587),
       secure: Boolean(body?.secure ?? false),
@@ -490,7 +496,7 @@ export function registerAdminRoutes(
   });
 
   app.post("/api/admin/benchmark", async (request, reply) => {
-    const admin = requireAdminUser(request, reply, store);
+    const admin = await requireAdminUser(request, reply, store);
     if (!admin) {
       return;
     }
@@ -513,7 +519,7 @@ export function registerAdminRoutes(
     const useCache = Boolean(body?.useCache ?? false);
 
     const tempKey = generateVirtualKey();
-    const createdKey = store.createVirtualKey({
+    const createdKey = await store.createVirtualKey({
       userId: admin.id,
       name: "bench-ephemeral",
       keyPrefix: tempKey.prefix,
@@ -568,7 +574,7 @@ export function registerAdminRoutes(
         ),
       );
     } finally {
-      store.deleteVirtualKey(createdKey.id);
+      await store.deleteVirtualKey(createdKey.id);
     }
 
     const durationMs = Math.max(1, performance.now() - benchStart);
@@ -578,23 +584,26 @@ export function registerAdminRoutes(
     return {
       model,
       totalRequests,
-      concurrency,
-      durationMs: Math.round(durationMs * 100) / 100,
-      rps: Math.round((totalRequests / (durationMs / 1000)) * 100) / 100,
       okCount,
       errorCount,
-      errorRatePct: Math.round((errorCount / totalRequests) * 10_000) / 100,
-      latencyMs: {
-        min: Math.round((latencies[0] ?? 0) * 100) / 100,
-        p50: computePercentile(latencies, 50),
-        p95: computePercentile(latencies, 95),
-        p99: computePercentile(latencies, 99),
-        max: Math.round((latencies[latencies.length - 1] ?? 0) * 100) / 100,
-      },
-      resources: {
-        rssMb: Math.round((mem.rss / 1024 / 1024) * 100) / 100,
-        heapUsedMb: Math.round((mem.heapUsed / 1024 / 1024) * 100) / 100,
-      },
+      rps: Math.round((okCount / (durationMs / 1000)) * 100) / 100,
+      successfulRequests: okCount,
+      failedRequests: errorCount,
+      durationMs: Math.round(durationMs * 100) / 100,
+      requestsPerSecond:
+        Math.round((okCount / (durationMs / 1000)) * 100) / 100,
+      p50Ms:
+        Math.round((latencies[Math.floor(latencies.length * 0.5)] ?? 0) * 100) /
+        100,
+      p95Ms:
+        Math.round(
+          (latencies[Math.floor(latencies.length * 0.95)] ?? 0) * 100,
+        ) / 100,
+      p99Ms:
+        Math.round(
+          (latencies[Math.floor(latencies.length * 0.99)] ?? 0) * 100,
+        ) / 100,
+      heapUsedMb: Math.round((mem.heapUsed / 1024 / 1024) * 100) / 100,
     };
   });
 }

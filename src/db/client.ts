@@ -317,20 +317,22 @@ export function shouldResetWindow(
   );
 }
 
-/** Repository interface enabling future Phase 2 PostgreSQL migration. */
+export type MaybePromise<T> = Promise<T> | T;
+
+/** Repository interface enabling polymorphic SQLite / PostgreSQL storage. */
 export interface GatewayStore {
-  close(): void;
-  countUsers(): number;
-  listRoles(): RoleRecord[];
-  getRoleById(id: string): RoleRecord | null;
-  getRoleByName(name: string): RoleRecord | null;
+  close(): MaybePromise<void>;
+  countUsers(): MaybePromise<number>;
+  listRoles(): MaybePromise<RoleRecord[]>;
+  getRoleById(id: string): MaybePromise<RoleRecord | null>;
+  getRoleByName(name: string): MaybePromise<RoleRecord | null>;
   createRole(input: {
     readonly name: string;
     readonly defaultTokenLimit: number | null;
     readonly budgetWindow: BudgetWindow;
     readonly allowedModels: readonly string[];
     readonly rateLimitRpm: number;
-  }): RoleRecord;
+  }): MaybePromise<RoleRecord>;
   updateRole(
     id: string,
     patch: Partial<{
@@ -339,7 +341,7 @@ export interface GatewayStore {
       readonly allowedModels: readonly string[];
       readonly rateLimitRpm: number;
     }>,
-  ): RoleRecord | null;
+  ): MaybePromise<RoleRecord | null>;
   createUser(input: {
     readonly email: string;
     readonly name: string;
@@ -347,10 +349,10 @@ export interface GatewayStore {
     readonly roleId: string;
     readonly isAdmin: boolean;
     readonly tokenLimitOverride?: number | null;
-  }): UserWithRole;
-  getUserByEmail(email: string): UserWithRole | null;
-  getUserById(id: string): UserWithRole | null;
-  listUsers(): UserWithRole[];
+  }): MaybePromise<UserWithRole>;
+  getUserByEmail(email: string): MaybePromise<UserWithRole | null>;
+  getUserById(id: string): MaybePromise<UserWithRole | null>;
+  listUsers(): MaybePromise<UserWithRole[]>;
   updateUser(
     id: string,
     patch: Partial<{
@@ -359,14 +361,16 @@ export interface GatewayStore {
       readonly tokenLimitOverride: number | null;
       readonly resetUsage: boolean;
     }>,
-  ): UserWithRole | null;
+  ): MaybePromise<UserWithRole | null>;
   createSession(
     hashedSessionId: string,
     userId: string,
     expiresAt: string,
-  ): SessionRecord;
-  getUserBySessionId(hashedSessionId: string): UserWithRole | null;
-  deleteSession(hashedSessionId: string): void;
+  ): MaybePromise<SessionRecord>;
+  getUserBySessionId(
+    hashedSessionId: string,
+  ): MaybePromise<UserWithRole | null>;
+  deleteSession(hashedSessionId: string): MaybePromise<void>;
   createInvite(input: {
     readonly email: string;
     readonly name: string;
@@ -376,13 +380,15 @@ export interface GatewayStore {
     readonly deliveryStatus: InviteDeliveryStatus;
     readonly invitedBy: string;
     readonly expiresAt: string;
-  }): InviteRecord;
-  listInvites(): InviteRecord[];
-  getInviteByTokenHash(tokenHash: string): InviteRecord | null;
-  markInviteAccepted(id: string): void;
-  revokeInvite(id: string): void;
-  listProviders(): ProviderConfigRecord[];
-  getProviderByKind(provider: ProviderKind): ProviderConfigRecord | null;
+  }): MaybePromise<InviteRecord>;
+  listInvites(): MaybePromise<InviteRecord[]>;
+  getInviteByTokenHash(tokenHash: string): MaybePromise<InviteRecord | null>;
+  markInviteAccepted(id: string): MaybePromise<void>;
+  revokeInvite(id: string): MaybePromise<void>;
+  listProviders(): MaybePromise<ProviderConfigRecord[]>;
+  getProviderByKind(
+    provider: ProviderKind,
+  ): MaybePromise<ProviderConfigRecord | null>;
   upsertProvider(input: {
     readonly provider: ProviderKind;
     readonly displayName: string;
@@ -392,12 +398,12 @@ export interface GatewayStore {
     readonly enabled: boolean;
     readonly priority: number;
     readonly models: readonly string[];
-  }): ProviderConfigRecord;
+  }): MaybePromise<ProviderConfigRecord>;
   updateProviderTestStatus(
     provider: ProviderKind,
     status: string,
     testedAt: string,
-  ): void;
+  ): MaybePromise<void>;
   createVirtualKey(input: {
     readonly userId: string;
     readonly name: string;
@@ -405,10 +411,12 @@ export interface GatewayStore {
     readonly keyHash: string;
     readonly allowedModels?: readonly string[] | null;
     readonly rateLimitRpm?: number | null;
-  }): VirtualKeyRecord;
-  listVirtualKeys(userId?: string): VirtualKeyRecord[];
-  getVirtualKeyById(id: string): VirtualKeyRecord | null;
-  lookupVirtualKeyContext(keyHash: string): VirtualKeyContext | null;
+  }): MaybePromise<VirtualKeyRecord>;
+  listVirtualKeys(userId?: string): MaybePromise<VirtualKeyRecord[]>;
+  getVirtualKeyById(id: string): MaybePromise<VirtualKeyRecord | null>;
+  lookupVirtualKeyContext(
+    keyHash: string,
+  ): MaybePromise<VirtualKeyContext | null>;
   updateVirtualKey(
     id: string,
     patch: Partial<{
@@ -417,39 +425,39 @@ export interface GatewayStore {
       readonly allowedModels: readonly string[] | null;
       readonly rateLimitRpm: number | null;
     }>,
-  ): VirtualKeyRecord | null;
-  deleteVirtualKey(id: string): boolean;
-  touchVirtualKeyLastUsed(id: string): void;
+  ): MaybePromise<VirtualKeyRecord | null>;
+  deleteVirtualKey(id: string): MaybePromise<boolean>;
+  touchVirtualKeyLastUsed(id: string): MaybePromise<void>;
   reserveTokens(
     userId: string,
     estimatedTokens: number,
     now?: Date,
-  ): { readonly remaining: number | null };
+  ): MaybePromise<{ readonly remaining: number | null }>;
   reconcileTokens(
     userId: string,
     reservedTokens: number,
     actualTotalTokens: number,
-  ): void;
+  ): MaybePromise<void>;
   createBudgetRequest(input: {
     readonly userId: string;
     readonly requestedTokens: number;
     readonly reason: string;
-  }): BudgetRequestRecord;
-  listBudgetRequests(userId?: string): BudgetRequestRecord[];
+  }): MaybePromise<BudgetRequestRecord>;
+  listBudgetRequests(userId?: string): MaybePromise<BudgetRequestRecord[]>;
   resolveBudgetRequest(input: {
     readonly id: string;
     readonly status: "approved" | "denied";
     readonly reviewedBy: string;
     readonly grantTokens?: number;
-  }): BudgetRequestRecord | null;
-  insertRequestLogsBatch(logs: readonly RequestLogRecord[]): void;
-  queryLogs(filter: LogQueryFilter): {
+  }): MaybePromise<BudgetRequestRecord | null>;
+  insertRequestLogsBatch(logs: readonly RequestLogRecord[]): MaybePromise<void>;
+  queryLogs(filter: LogQueryFilter): MaybePromise<{
     readonly items: RequestLogRecord[];
     readonly total: number;
-  };
-  getAnalyticsSummary(): AnalyticsSummary;
-  getSmtpSettings(): SmtpSettings | null;
-  saveSmtpSettings(settings: SmtpSettings): void;
+  }>;
+  getAnalyticsSummary(): MaybePromise<AnalyticsSummary>;
+  getSmtpSettings(): MaybePromise<SmtpSettings | null>;
+  saveSmtpSettings(settings: SmtpSettings): MaybePromise<void>;
 }
 
 const USER_JOIN_SQL = `

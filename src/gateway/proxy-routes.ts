@@ -173,13 +173,15 @@ export function registerGatewayRoutes(
         error: { message: "Missing virtual key", type: "invalid_api_key" },
       });
     }
-    const ctx = deps.store.lookupVirtualKeyContext(hashToken(rawKey));
+    const ctx = await deps.store.lookupVirtualKeyContext(hashToken(rawKey));
     if (!ctx || !ctx.virtualKey.enabled || ctx.user.status !== "active") {
       return reply.code(401).send({
         error: { message: "Invalid or disabled key", type: "invalid_api_key" },
       });
     }
-    const providers = deps.store.listProviders().filter((p) => p.enabled);
+    const providers = (await deps.store.listProviders()).filter(
+      (p) => p.enabled,
+    );
     const data: Array<{
       id: string;
       object: "model";
@@ -237,7 +239,9 @@ export function registerGatewayRoutes(
         });
       }
 
-      const keyCtx = deps.store.lookupVirtualKeyContext(hashToken(rawKey));
+      const keyCtx = await deps.store.lookupVirtualKeyContext(
+        hashToken(rawKey),
+      );
       if (
         !keyCtx ||
         !keyCtx.virtualKey.enabled ||
@@ -299,7 +303,7 @@ export function registerGatewayRoutes(
 
       const candidates = resolveCandidateProviders(
         chatReq.model,
-        deps.store.listProviders(),
+        await deps.store.listProviders(),
       );
       if (candidates.length === 0) {
         return reply.code(503).send({
@@ -315,7 +319,7 @@ export function registerGatewayRoutes(
         estimatedPrompt + Math.min(chatReq.max_tokens ?? 256, 2048);
 
       try {
-        deps.store.reserveTokens(user.id, estimatedReserve);
+        await deps.store.reserveTokens(user.id, estimatedReserve);
         reservedUserId = user.id;
         reservedTokens = estimatedReserve;
       } catch (error) {
@@ -339,9 +343,9 @@ export function registerGatewayRoutes(
       if (cacheKey) {
         const cached = await deps.responseCache.get(cacheKey);
         if (cached) {
-          deps.store.reconcileTokens(user.id, reservedTokens, 0);
+          await deps.store.reconcileTokens(user.id, reservedTokens, 0);
           reservedUserId = null;
-          deps.store.touchVirtualKeyLastUsed(virtualKey.id);
+          await deps.store.touchVirtualKeyLastUsed(virtualKey.id);
 
           const totalLatencyMs = Math.max(
             0,
@@ -435,9 +439,13 @@ export function registerGatewayRoutes(
 
             const responsePayload = retried.value;
             const totalTokens = responsePayload.usage.total_tokens;
-            deps.store.reconcileTokens(user.id, reservedTokens, totalTokens);
+            await deps.store.reconcileTokens(
+              user.id,
+              reservedTokens,
+              totalTokens,
+            );
             reservedUserId = null;
-            deps.store.touchVirtualKeyLastUsed(virtualKey.id);
+            await deps.store.touchVirtualKeyLastUsed(virtualKey.id);
 
             if (cacheKey) {
               await deps.responseCache.set(cacheKey, responsePayload);
@@ -498,7 +506,7 @@ export function registerGatewayRoutes(
         }
 
         // All providers failed
-        deps.store.reconcileTokens(user.id, reservedTokens, 0);
+        await deps.store.reconcileTokens(user.id, reservedTokens, 0);
         reservedUserId = null;
         const statusCode =
           lastError instanceof UpstreamProviderError
@@ -662,7 +670,7 @@ export function registerGatewayRoutes(
       }
 
       if (!startedStream) {
-        deps.store.reconcileTokens(user.id, reservedTokens, 0);
+        await deps.store.reconcileTokens(user.id, reservedTokens, 0);
         reservedUserId = null;
         const statusCode =
           lastError instanceof UpstreamProviderError
@@ -684,9 +692,9 @@ export function registerGatewayRoutes(
           ? completionTokens
           : Math.max(1, Math.ceil(chunkChars / 4));
       const totalTokens = promptTokens + finalCompletion;
-      deps.store.reconcileTokens(user.id, reservedTokens, totalTokens);
+      await deps.store.reconcileTokens(user.id, reservedTokens, totalTokens);
       reservedUserId = null;
-      deps.store.touchVirtualKeyLastUsed(virtualKey.id);
+      await deps.store.touchVirtualKeyLastUsed(virtualKey.id);
 
       const totalLatencyMs = Math.max(
         0,
@@ -733,7 +741,7 @@ export function registerGatewayRoutes(
     } finally {
       if (reservedUserId !== null && reservedTokens > 0) {
         try {
-          deps.store.reconcileTokens(reservedUserId, reservedTokens, 0);
+          await deps.store.reconcileTokens(reservedUserId, reservedTokens, 0);
         } catch {
           // Best-effort release on unexpected error
         }

@@ -17,7 +17,7 @@ export async function sendInviteEmail(input: {
   readonly roleName: string;
   readonly inviteUrl: string;
 }): Promise<SendInviteResult> {
-  const dbSmtp = input.store.getSmtpSettings();
+  const dbSmtp = await input.store.getSmtpSettings();
   const smtp = dbSmtp?.host
     ? {
         host: dbSmtp.host,

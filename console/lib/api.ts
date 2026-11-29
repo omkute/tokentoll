@@ -44,12 +44,22 @@ export async function apiFetch<T>(
 
 export function getLogsWebSocketUrl(): string {
   if (typeof window === "undefined") {
-    return "ws://127.0.0.1:3000/api/ws/logs";
+    const base =
+      process.env.GATEWAY_URL ||
+      process.env.GATEWAY_API_URL ||
+      "http://127.0.0.1:3000";
+    return base.replace(/^http/, "ws") + "/api/ws/logs";
   }
   const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
-  const host = window.location.hostname;
-  const apiPort = process.env.NEXT_PUBLIC_API_PORT || "3000";
-  return `${proto}//${host}:${apiPort}/api/ws/logs`;
+  if (
+    window.location.port === "3001" &&
+    (window.location.hostname === "localhost" ||
+      window.location.hostname === "127.0.0.1")
+  ) {
+    const apiPort = process.env.NEXT_PUBLIC_API_PORT || "3000";
+    return `${proto}//${window.location.hostname}:${apiPort}/api/ws/logs`;
+  }
+  return `${proto}//${window.location.host}/api/ws/logs`;
 }
 
 export function formatTokens(n: number | null | undefined): string {

@@ -7,6 +7,7 @@ import { registerEmployeeRoutes } from "./api/employee-routes.js";
 import { registerWsLogRoutes } from "./api/ws-logs.js";
 import { loadConfig, type GatewayConfig } from "./config.js";
 import { SqliteGatewayStore, type GatewayStore } from "./db/client.js";
+import { PostgresGatewayStore } from "./db/postgres-client.js";
 import { registerGatewayRoutes } from "./gateway/proxy-routes.js";
 import { MetricsRegistry } from "./observability/metrics.js";
 import { TelemetryPipeline } from "./observability/telemetry.js";
@@ -36,7 +37,18 @@ export async function createGatewayApp(options?: {
   readonly store?: GatewayStore;
 }): Promise<GatewayAppContext> {
   const config = options?.config ?? loadConfig();
-  const store = options?.store ?? new SqliteGatewayStore(config.databasePath);
+
+  let store: GatewayStore;
+  if (options?.store) {
+    store = options.store;
+  } else if (config.databaseUrl?.startsWith("postgres")) {
+    const pgStore = new PostgresGatewayStore(config.databaseUrl);
+    await pgStore.init();
+    store = pgStore;
+  } else {
+    store = new SqliteGatewayStore(config.databasePath);
+  }
+
   const telemetry = new TelemetryPipeline(store);
   const adapters = createAdapterRegistry();
   const concurrencyGate = new ConcurrencyGate(config.maxConcurrentRequests);
@@ -63,9 +75,10 @@ export async function createGatewayApp(options?: {
   await app.register(fastifyCookie, { secret: config.sessionSecret });
   await app.register(fastifyWebsocket);
 
+  const isPostgres = store instanceof PostgresGatewayStore;
   app.get("/health", async () => ({
     status: "ok",
-    db: "sqlite",
+    db: isPostgres ? "postgres" : "sqlite",
     redis: redis ? "connected" : "in-memory",
     inflight: concurrencyGate.inFlight(),
   }));
@@ -96,7 +109,7 @@ export async function createGatewayApp(options?: {
 
   app.addHook("onClose", async () => {
     telemetry.close();
-    store.close();
+    await store.close();
     redis?.disconnect();
   });
 

@@ -8,15 +8,15 @@ export function registerEmployeeRoutes(
   store: GatewayStore,
 ): void {
   app.get("/api/me/overview", async (request, reply) => {
-    const user = requireSessionUser(request, reply, store);
+    const user = await requireSessionUser(request, reply, store);
     if (!user) {
       return;
     }
-    const keys = store.listVirtualKeys(user.id);
-    const recentLogs = store.queryLogs({ userId: user.id, limit: 20 });
-    const budgetRequests = store.listBudgetRequests(user.id);
-    const enabledModels = store
-      .listProviders()
+    const keys = await store.listVirtualKeys(user.id);
+    const recentLogs = await store.queryLogs({ userId: user.id, limit: 20 });
+    const budgetRequests = await store.listBudgetRequests(user.id);
+    const providers = await store.listProviders();
+    const enabledModels = providers
       .filter((p) => p.enabled)
       .flatMap((p) =>
         p.models.map((m) => (m.includes("/") ? m : `${p.provider}/${m}`)),
@@ -32,12 +32,12 @@ export function registerEmployeeRoutes(
   });
 
   app.get("/api/me/logs", async (request, reply) => {
-    const user = requireSessionUser(request, reply, store);
+    const user = await requireSessionUser(request, reply, store);
     if (!user) {
       return;
     }
     const query = request.query as { limit?: string; offset?: string };
-    return store.queryLogs({
+    return await store.queryLogs({
       userId: user.id,
       limit: query.limit ? Number(query.limit) : 50,
       offset: query.offset ? Number(query.offset) : 0,
@@ -45,15 +45,15 @@ export function registerEmployeeRoutes(
   });
 
   app.get("/api/me/budget-requests", async (request, reply) => {
-    const user = requireSessionUser(request, reply, store);
+    const user = await requireSessionUser(request, reply, store);
     if (!user) {
       return;
     }
-    return { items: store.listBudgetRequests(user.id) };
+    return { items: await store.listBudgetRequests(user.id) };
   });
 
   app.post("/api/me/budget-requests", async (request, reply) => {
-    const user = requireSessionUser(request, reply, store);
+    const user = await requireSessionUser(request, reply, store);
     if (!user) {
       return;
     }
@@ -70,7 +70,7 @@ export function registerEmployeeRoutes(
       });
     }
 
-    const created = store.createBudgetRequest({
+    const created = await store.createBudgetRequest({
       userId: user.id,
       requestedTokens,
       reason,
@@ -79,7 +79,7 @@ export function registerEmployeeRoutes(
   });
 
   app.get("/api/keys", async (request, reply) => {
-    const user = requireSessionUser(request, reply, store);
+    const user = await requireSessionUser(request, reply, store);
     if (!user) {
       return;
     }
@@ -87,13 +87,13 @@ export function registerEmployeeRoutes(
     const targetUserId =
       user.isAdmin && query.userId ? query.userId : undefined;
     const items = user.isAdmin
-      ? store.listVirtualKeys(targetUserId)
-      : store.listVirtualKeys(user.id);
+      ? await store.listVirtualKeys(targetUserId)
+      : await store.listVirtualKeys(user.id);
     return { items };
   });
 
   app.post("/api/keys", async (request, reply) => {
-    const user = requireSessionUser(request, reply, store);
+    const user = await requireSessionUser(request, reply, store);
     if (!user) {
       return;
     }
@@ -107,7 +107,7 @@ export function registerEmployeeRoutes(
     const name = body?.name?.trim() || "virtual-key";
     const ownerId = user.isAdmin && body?.userId ? body.userId : user.id;
     const generated = generateVirtualKey();
-    const created = store.createVirtualKey({
+    const created = await store.createVirtualKey({
       userId: ownerId,
       name,
       keyPrefix: generated.prefix,
@@ -124,11 +124,11 @@ export function registerEmployeeRoutes(
   app.patch<{ Params: { id: string } }>(
     "/api/keys/:id",
     async (request, reply) => {
-      const user = requireSessionUser(request, reply, store);
+      const user = await requireSessionUser(request, reply, store);
       if (!user) {
         return;
       }
-      const existing = store.getVirtualKeyById(request.params.id);
+      const existing = await store.getVirtualKeyById(request.params.id);
       if (!existing) {
         return reply.code(404).send({ error: "Virtual key not found" });
       }
@@ -142,7 +142,7 @@ export function registerEmployeeRoutes(
         rateLimitRpm?: number | null;
       } | null;
 
-      const updated = store.updateVirtualKey(existing.id, {
+      const updated = await store.updateVirtualKey(existing.id, {
         ...(body?.enabled !== undefined ? { enabled: body.enabled } : {}),
         ...(body?.name !== undefined ? { name: body.name } : {}),
         ...(body?.allowedModels !== undefined
@@ -159,18 +159,18 @@ export function registerEmployeeRoutes(
   app.delete<{ Params: { id: string } }>(
     "/api/keys/:id",
     async (request, reply) => {
-      const user = requireSessionUser(request, reply, store);
+      const user = await requireSessionUser(request, reply, store);
       if (!user) {
         return;
       }
-      const existing = store.getVirtualKeyById(request.params.id);
+      const existing = await store.getVirtualKeyById(request.params.id);
       if (!existing) {
         return reply.code(404).send({ error: "Virtual key not found" });
       }
       if (!user.isAdmin && existing.userId !== user.id) {
         return reply.code(403).send({ error: "Forbidden" });
       }
-      store.deleteVirtualKey(existing.id);
+      await store.deleteVirtualKey(existing.id);
       return { ok: true };
     },
   );

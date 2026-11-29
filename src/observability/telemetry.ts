@@ -75,7 +75,18 @@ export class TelemetryPipeline {
       return 0;
     }
     const batch = this.queue.splice(0, this.queue.length);
-    this.store.insertRequestLogsBatch(batch);
+    void Promise.resolve(this.store.insertRequestLogsBatch(batch)).catch(
+      () => {},
+    );
+    return batch.length;
+  }
+
+  async flushAsync(): Promise<number> {
+    if (this.queue.length === 0) {
+      return 0;
+    }
+    const batch = this.queue.splice(0, this.queue.length);
+    await this.store.insertRequestLogsBatch(batch);
     return batch.length;
   }
 

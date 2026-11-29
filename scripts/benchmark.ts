@@ -54,8 +54,8 @@ async function main() {
       RESPONSE_CACHE_MAX_ENTRIES: "0",
     });
     const ctx = await createGatewayApp({ config });
-    const adminRole = ctx.store.getRoleByName("admin")!;
-    const admin = ctx.store.createUser({
+    const adminRole = (await ctx.store.getRoleByName("admin"))!;
+    const admin = await ctx.store.createUser({
       email: "bench@tokentoll.local",
       name: "Bench Admin",
       passwordHash: hashPassword("benchmark-secret"),
@@ -63,7 +63,7 @@ async function main() {
       isAdmin: true,
     });
     const generated = generateVirtualKey();
-    ctx.store.createVirtualKey({
+    await ctx.store.createVirtualKey({
       userId: admin.id,
       name: "bench-key",
       keyPrefix: generated.prefix,

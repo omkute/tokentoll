@@ -7,15 +7,14 @@ import { createMockAdapter } from "./mock.js";
 import { createOpenAiCompatibleAdapter } from "./openai-compatible.js";
 import type { ProviderAdapter } from "./types.js";
 
+export type AdapterRegistry = ReadonlyMap<ProviderKind, ProviderAdapter>;
+
 export interface RouteCandidate {
   readonly config: ProviderConfigRecord;
   readonly model: string;
 }
 
-export function createAdapterRegistry(): ReadonlyMap<
-  ProviderKind,
-  ProviderAdapter
-> {
+export function createAdapterRegistry(): AdapterRegistry {
   return new Map<ProviderKind, ProviderAdapter>([
     [
       "openai",

@@ -82,27 +82,27 @@ export function sanitizeInvite(invite: InviteRecord) {
   };
 }
 
-export function authenticateSession(
+export async function authenticateSession(
   request: FastifyRequest,
   store: GatewayStore,
-): UserWithRole | null {
+): Promise<UserWithRole | null> {
   const cookieVal = request.cookies?.[SESSION_COOKIE_NAME];
   if (!cookieVal) {
     return null;
   }
-  const user = store.getUserBySessionId(hashToken(cookieVal));
+  const user = await store.getUserBySessionId(hashToken(cookieVal));
   if (!user || user.status !== "active") {
     return null;
   }
   return user;
 }
 
-export function requireSessionUser(
+export async function requireSessionUser(
   request: FastifyRequest,
   reply: FastifyReply,
   store: GatewayStore,
-): UserWithRole | null {
-  const user = authenticateSession(request, store);
+): Promise<UserWithRole | null> {
+  const user = await authenticateSession(request, store);
   if (!user) {
     void reply.code(401).send({ error: "Authentication required" });
     return null;
@@ -110,12 +110,12 @@ export function requireSessionUser(
   return user;
 }
 
-export function requireAdminUser(
+export async function requireAdminUser(
   request: FastifyRequest,
   reply: FastifyReply,
   store: GatewayStore,
-): UserWithRole | null {
-  const user = requireSessionUser(request, reply, store);
+): Promise<UserWithRole | null> {
+  const user = await requireSessionUser(request, reply, store);
   if (!user) {
     return null;
   }

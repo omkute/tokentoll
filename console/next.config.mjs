@@ -5,7 +5,10 @@ const nextConfig = {
     root: import.meta.dirname,
   },
   async rewrites() {
-    const apiUrl = process.env.GATEWAY_API_URL || "http://127.0.0.1:3000";
+    const apiUrl =
+      process.env.GATEWAY_URL ||
+      process.env.GATEWAY_API_URL ||
+      "http://127.0.0.1:3000";
     return [
       { source: "/api/:path*", destination: `${apiUrl}/api/:path*` },
       { source: "/v1/:path*", destination: `${apiUrl}/v1/:path*` },
