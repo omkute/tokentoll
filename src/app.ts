@@ -1,0 +1,89 @@
+import fastifyCookie from "@fastify/cookie";
+import fastifyWebsocket from "@fastify/websocket";
+import fastify, { type FastifyInstance } from "fastify";
+import { registerAdminRoutes } from "./api/admin-routes.js";
+import { registerAuthRoutes } from "./api/auth-routes.js";
+import { registerEmployeeRoutes } from "./api/employee-routes.js";
+import { registerWsLogRoutes } from "./api/ws-logs.js";
+import { loadConfig, type GatewayConfig } from "./config.js";
+import { SqliteGatewayStore, type GatewayStore } from "./db/client.js";
+import { registerGatewayRoutes } from "./gateway/proxy-routes.js";
+import { MetricsRegistry } from "./observability/metrics.js";
+import { TelemetryPipeline } from "./observability/telemetry.js";
+import { createAdapterRegistry } from "./providers/router.js";
+import type { NormalizedChatResponse } from "./providers/types.js";
+import { LruTtlCache } from "./reliability/cache.js";
+import { CircuitBreakerRegistry } from "./reliability/circuit-breaker.js";
+import { ConcurrencyGate } from "./reliability/concurrency.js";
+import { SlidingWindowRateLimiter } from "./reliability/rate-limiter.js";
+
+export interface GatewayAppContext {
+  readonly app: FastifyInstance;
+  readonly config: GatewayConfig;
+  readonly store: GatewayStore;
+  readonly telemetry: TelemetryPipeline;
+}
+
+export async function createGatewayApp(options?: {
+  readonly config?: GatewayConfig;
+  readonly store?: GatewayStore;
+}): Promise<GatewayAppContext> {
+  const config = options?.config ?? loadConfig();
+  const store = options?.store ?? new SqliteGatewayStore(config.databasePath);
+  const telemetry = new TelemetryPipeline(store);
+  const adapters = createAdapterRegistry();
+  const concurrencyGate = new ConcurrencyGate(config.maxConcurrentRequests);
+  const circuitBreakers = new CircuitBreakerRegistry({
+    failureThreshold: config.circuitFailureThreshold,
+    failureWindowMs: config.circuitFailureWindowMs,
+    resetTimeoutMs: config.circuitResetTimeoutMs,
+    halfOpenLimit: config.circuitHalfOpenLimit,
+  });
+  const rateLimiter = new SlidingWindowRateLimiter();
+  const responseCache = new LruTtlCache<NormalizedChatResponse>(
+    config.responseCacheMaxEntries,
+    config.responseCacheTtlMs,
+  );
+  const metrics = new MetricsRegistry();
+
+  const app = fastify({ logger: false });
+  await app.register(fastifyCookie, { secret: config.sessionSecret });
+  await app.register(fastifyWebsocket);
+
+  app.get("/health", async () => ({
+    status: "ok",
+    db: "sqlite",
+    inflight: concurrencyGate.inFlight(),
+  }));
+
+  registerGatewayRoutes(app, {
+    config,
+    store,
+    adapters,
+    concurrencyGate,
+    circuitBreakers,
+    rateLimiter,
+    responseCache,
+    metrics,
+    telemetry,
+  });
+
+  registerAuthRoutes(app, store);
+  registerEmployeeRoutes(app, store);
+  registerAdminRoutes(app, {
+    config,
+    store,
+    adapters,
+    circuitBreakers,
+    metrics,
+    telemetry,
+  });
+  registerWsLogRoutes(app, store, telemetry);
+
+  app.addHook("onClose", async () => {
+    telemetry.close();
+    store.close();
+  });
+
+  return { app, config, store, telemetry };
+}
