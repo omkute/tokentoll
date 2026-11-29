@@ -1,3 +1,5 @@
+import type { GatewayCache } from "./redis.js";
+
 interface CacheEntry<T> {
   readonly value: T;
   readonly expiresAt: number;
@@ -6,7 +8,7 @@ interface CacheEntry<T> {
 /**
  * Bounded LRU + TTL cache (Phase 2 swaps to Redis / semantic vector cache).
  */
-export class LruTtlCache<T> {
+export class LruTtlCache<T> implements GatewayCache<T> {
   private readonly entries = new Map<string, CacheEntry<T>>();
   private hits = 0;
   private misses = 0;

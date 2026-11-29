@@ -20,10 +20,9 @@ import {
   type NormalizedChatResponse,
   type ProviderAdapter,
 } from "../providers/types.js";
-import type { LruTtlCache } from "../reliability/cache.js";
 import type { CircuitBreakerRegistry } from "../reliability/circuit-breaker.js";
 import type { ConcurrencyGate } from "../reliability/concurrency.js";
-import type { SlidingWindowRateLimiter } from "../reliability/rate-limiter.js";
+import type { GatewayCache, GatewayRateLimiter } from "../reliability/redis.js";
 import { withExponentialRetries } from "../reliability/retry.js";
 import { decryptSecret, hashToken } from "../security/crypto.js";
 
@@ -33,8 +32,8 @@ export interface GatewayRuntimeDeps {
   readonly adapters: ReadonlyMap<ProviderKind, ProviderAdapter>;
   readonly concurrencyGate: ConcurrencyGate;
   readonly circuitBreakers: CircuitBreakerRegistry;
-  readonly rateLimiter: SlidingWindowRateLimiter;
-  readonly responseCache: LruTtlCache<NormalizedChatResponse>;
+  readonly rateLimiter: GatewayRateLimiter;
+  readonly responseCache: GatewayCache<NormalizedChatResponse>;
   readonly metrics: MetricsRegistry;
   readonly telemetry: TelemetryPipeline;
 }
@@ -254,7 +253,10 @@ export function registerGatewayRoutes(
 
       const { virtualKey, user } = keyCtx;
       const effectiveRpm = virtualKey.rateLimitRpm ?? user.rateLimitRpm;
-      const rateResult = deps.rateLimiter.check(virtualKey.id, effectiveRpm);
+      const rateResult = await deps.rateLimiter.check(
+        virtualKey.id,
+        effectiveRpm,
+      );
       reply.header("x-ratelimit-limit", String(rateResult.limit));
       reply.header("x-ratelimit-remaining", String(rateResult.remaining));
       reply.header("x-ratelimit-reset", String(rateResult.resetSeconds));
@@ -335,7 +337,7 @@ export function registerGatewayRoutes(
       const cacheKey = cacheEligible ? buildCacheKey(user.id, chatReq) : null;
 
       if (cacheKey) {
-        const cached = deps.responseCache.get(cacheKey);
+        const cached = await deps.responseCache.get(cacheKey);
         if (cached) {
           deps.store.reconcileTokens(user.id, reservedTokens, 0);
           reservedUserId = null;
@@ -438,7 +440,7 @@ export function registerGatewayRoutes(
             deps.store.touchVirtualKeyLastUsed(virtualKey.id);
 
             if (cacheKey) {
-              deps.responseCache.set(cacheKey, responsePayload);
+              await deps.responseCache.set(cacheKey, responsePayload);
             }
 
             const totalLatencyMs = Math.max(

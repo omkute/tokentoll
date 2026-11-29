@@ -1,10 +1,12 @@
 import { describe, expect, test } from "bun:test";
+import type { Redis } from "ioredis";
 import { MetricsRegistry } from "../src/observability/metrics.js";
 import { resolveTraceContext } from "../src/observability/telemetry.js";
 import { LruTtlCache } from "../src/reliability/cache.js";
 import { CircuitBreakerRegistry } from "../src/reliability/circuit-breaker.js";
 import { ConcurrencyGate } from "../src/reliability/concurrency.js";
 import { SlidingWindowRateLimiter } from "../src/reliability/rate-limiter.js";
+import { RedisCache, RedisRateLimiter } from "../src/reliability/redis.js";
 import { withExponentialRetries } from "../src/reliability/retry.js";
 
 describe("reliability & observability primitives", () => {
@@ -108,5 +110,85 @@ describe("reliability & observability primitives", () => {
     });
     expect(trace.traceId).toBe("4bf92f3577b34da6a3ce929d0e0e4736");
     expect(trace.traceparent).toMatch(/^00-4bf92f3577b34da6a3ce929d0e0e4736-/);
+  });
+
+  test("Redis distributed rate limiter and cache handle operations", async () => {
+    const memory = new Map<string, string>();
+    const zsets = new Map<string, Array<{ score: number; member: string }>>();
+
+    const mockRedis = {
+      pipeline() {
+        const operations: Array<() => unknown> = [];
+        const pipe = {
+          zremrangebyscore(key: string, min: number, max: number) {
+            operations.push(() => {
+              const items = zsets.get(key) ?? [];
+              const filtered = items.filter(
+                (i) => i.score < min || i.score > max,
+              );
+              zsets.set(key, filtered);
+              return items.length - filtered.length;
+            });
+            return pipe;
+          },
+          zcard(key: string) {
+            operations.push(() => {
+              return zsets.get(key)?.length ?? 0;
+            });
+            return pipe;
+          },
+          zrange(key: string) {
+            operations.push(() => {
+              const items = zsets.get(key) ?? [];
+              if (items.length === 0) return [];
+              return [items[0]!.member, String(items[0]!.score)];
+            });
+            return pipe;
+          },
+          expire() {
+            operations.push(() => 1);
+            return pipe;
+          },
+          async exec() {
+            return operations.map((op) => [null, op()]);
+          },
+        };
+        return pipe;
+      },
+      async zadd(key: string, score: number, member: string) {
+        const list = zsets.get(key) ?? [];
+        list.push({ score, member });
+        zsets.set(key, list);
+      },
+      async get(key: string) {
+        return memory.get(key) ?? null;
+      },
+      async set(key: string, val: string) {
+        memory.set(key, val);
+        return "OK";
+      },
+      async keys(pattern: string) {
+        const prefix = pattern.replace("*", "");
+        return [...memory.keys()].filter((k) => k.startsWith(prefix));
+      },
+      async del(...keys: string[]) {
+        for (const k of keys) memory.delete(k);
+        return keys.length;
+      },
+    } as unknown as Redis;
+
+    const rateLimiter = new RedisRateLimiter(mockRedis);
+    const r1 = await rateLimiter.check("user-1", 2, 1000);
+    expect(r1.allowed).toBe(true);
+    const r2 = await rateLimiter.check("user-1", 2, 2000);
+    expect(r2.allowed).toBe(true);
+    const r3 = await rateLimiter.check("user-1", 2, 3000);
+    expect(r3.allowed).toBe(false);
+
+    const cache = new RedisCache<{ greeting: string }>(mockRedis, 60_000);
+    expect(await cache.get("hello")).toBeUndefined();
+    await cache.set("hello", { greeting: "world" });
+    const cached = await cache.get("hello");
+    expect(cached?.greeting).toBe("world");
   });
 });

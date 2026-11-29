@@ -1,3 +1,5 @@
+import type { GatewayRateLimiter } from "./redis.js";
+
 export interface RateLimitResult {
   readonly allowed: boolean;
   readonly limit: number;
@@ -8,7 +10,7 @@ export interface RateLimitResult {
 /**
  * In-memory 60-second sliding-window RPM limiter (Phase 2 swaps to Redis).
  */
-export class SlidingWindowRateLimiter {
+export class SlidingWindowRateLimiter implements GatewayRateLimiter {
   private readonly buckets = new Map<string, number[]>();
   private readonly windowMs = 60_000;
 

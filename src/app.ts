@@ -16,6 +16,13 @@ import { LruTtlCache } from "./reliability/cache.js";
 import { CircuitBreakerRegistry } from "./reliability/circuit-breaker.js";
 import { ConcurrencyGate } from "./reliability/concurrency.js";
 import { SlidingWindowRateLimiter } from "./reliability/rate-limiter.js";
+import {
+  createRedisClient,
+  RedisCache,
+  RedisRateLimiter,
+  type GatewayCache,
+  type GatewayRateLimiter,
+} from "./reliability/redis.js";
 
 export interface GatewayAppContext {
   readonly app: FastifyInstance;
@@ -39,11 +46,17 @@ export async function createGatewayApp(options?: {
     resetTimeoutMs: config.circuitResetTimeoutMs,
     halfOpenLimit: config.circuitHalfOpenLimit,
   });
-  const rateLimiter = new SlidingWindowRateLimiter();
-  const responseCache = new LruTtlCache<NormalizedChatResponse>(
-    config.responseCacheMaxEntries,
-    config.responseCacheTtlMs,
-  );
+
+  const redis = config.redisUrl ? createRedisClient(config.redisUrl) : null;
+  const rateLimiter: GatewayRateLimiter = redis
+    ? new RedisRateLimiter(redis)
+    : new SlidingWindowRateLimiter();
+  const responseCache: GatewayCache<NormalizedChatResponse> = redis
+    ? new RedisCache<NormalizedChatResponse>(redis, config.responseCacheTtlMs)
+    : new LruTtlCache<NormalizedChatResponse>(
+        config.responseCacheMaxEntries,
+        config.responseCacheTtlMs,
+      );
   const metrics = new MetricsRegistry();
 
   const app = fastify({ logger: false });
@@ -53,6 +66,7 @@ export async function createGatewayApp(options?: {
   app.get("/health", async () => ({
     status: "ok",
     db: "sqlite",
+    redis: redis ? "connected" : "in-memory",
     inflight: concurrencyGate.inFlight(),
   }));
 
@@ -83,6 +97,7 @@ export async function createGatewayApp(options?: {
   app.addHook("onClose", async () => {
     telemetry.close();
     store.close();
+    redis?.disconnect();
   });
 
   return { app, config, store, telemetry };
