@@ -17,6 +17,7 @@ describe("OpenTelemetry OTLP Instrumentation", () => {
     promptTokens: 15,
     completionTokens: 30,
     totalTokens: 45,
+    costUsd: 0.0025,
     latencyMs: 120,
     gatewayOverheadMs: 4,
     ttftMs: 45,

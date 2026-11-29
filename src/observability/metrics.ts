@@ -11,6 +11,8 @@ export class MetricsRegistry {
   private cacheMisses = 0;
   private rateLimitedTotal = 0;
   private budgetRejectedTotal = 0;
+  private piiRedactedTotal = 0;
+  private guardrailsBlockedTotal = 0;
   private latencyCount = 0;
   private latencySumMs = 0;
   private readonly latencyBuckets = new Array<number>(
@@ -83,6 +85,14 @@ export class MetricsRegistry {
     this.budgetRejectedTotal += 1;
   }
 
+  recordPiiRedacted(count = 1): void {
+    this.piiRedactedTotal += count;
+  }
+
+  recordGuardrailBlocked(): void {
+    this.guardrailsBlockedTotal += 1;
+  }
+
   toPrometheusText(extra: {
     readonly inflightRequests: number;
     readonly circuits: readonly CircuitSnapshot[];
@@ -116,6 +126,12 @@ export class MetricsRegistry {
       "# HELP tokentoll_budget_rejected_total Total requests rejected by token budget",
       "# TYPE tokentoll_budget_rejected_total counter",
       `tokentoll_budget_rejected_total ${this.budgetRejectedTotal}`,
+      "# HELP tokentoll_guardrail_pii_redacted_total Total number of PII entities redacted by guardrails",
+      "# TYPE tokentoll_guardrail_pii_redacted_total counter",
+      `tokentoll_guardrail_pii_redacted_total ${this.piiRedactedTotal}`,
+      "# HELP tokentoll_guardrail_blocked_total Total requests blocked by guardrails",
+      "# TYPE tokentoll_guardrail_blocked_total counter",
+      `tokentoll_guardrail_blocked_total ${this.guardrailsBlockedTotal}`,
       "# HELP tokentoll_inflight_requests Current in-flight proxy requests",
       "# TYPE tokentoll_inflight_requests gauge",
       `tokentoll_inflight_requests ${extra.inflightRequests}`,

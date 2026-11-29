@@ -98,6 +98,7 @@ CREATE TABLE IF NOT EXISTS request_logs (
   prompt_tokens INTEGER NOT NULL DEFAULT 0,
   completion_tokens INTEGER NOT NULL DEFAULT 0,
   total_tokens INTEGER NOT NULL DEFAULT 0,
+  cost_usd REAL NOT NULL DEFAULT 0.0,
   latency_ms INTEGER NOT NULL DEFAULT 0,
   gateway_overhead_ms INTEGER NOT NULL DEFAULT 0,
   ttft_ms INTEGER,

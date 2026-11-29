@@ -129,6 +129,7 @@ export interface RequestLogRecord {
   readonly failoverFrom: string | null;
   readonly retryCount: number;
   readonly stream: boolean;
+  readonly costUsd: number;
   readonly errorMessage: string | null;
   readonly createdAt: string;
 }
@@ -142,11 +143,18 @@ export interface SmtpSettings {
   readonly from: string;
 }
 
+export interface GuardrailsSettings {
+  readonly piiRedactionEnabled: boolean;
+  readonly promptInjectionFilterEnabled: boolean;
+  readonly blockedKeywords: readonly string[];
+}
+
 export interface AnalyticsSummary {
   readonly totalRequests: number;
   readonly totalTokens: number;
   readonly promptTokens: number;
   readonly completionTokens: number;
+  readonly totalCostUsd: number;
   readonly errorCount: number;
   readonly cacheHitCount: number;
   readonly avgLatencyMs: number;
@@ -156,12 +164,14 @@ export interface AnalyticsSummary {
     readonly provider: string;
     readonly requests: number;
     readonly totalTokens: number;
+    readonly totalCostUsd: number;
     readonly errorCount: number;
   }>;
   readonly byDay: ReadonlyArray<{
     readonly day: string;
     readonly requests: number;
     readonly totalTokens: number;
+    readonly totalCostUsd: number;
   }>;
   readonly topUsers: ReadonlyArray<{
     readonly userId: string;
@@ -169,6 +179,7 @@ export interface AnalyticsSummary {
     readonly name: string;
     readonly roleName: string;
     readonly tokensUsed: number;
+    readonly totalCostUsd: number;
     readonly effectiveTokenLimit: number | null;
   }>;
 }

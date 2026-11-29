@@ -8,6 +8,7 @@ import type {
   BudgetRequestRecord,
   BudgetRequestStatus,
   BudgetWindow,
+  GuardrailsSettings,
   InviteDeliveryStatus,
   InviteRecord,
   LogQueryFilter,
@@ -138,6 +139,7 @@ interface RequestLogRow {
   prompt_tokens: number;
   completion_tokens: number;
   total_tokens: number;
+  cost_usd: number;
   latency_ms: number;
   gateway_overhead_ms: number;
   ttft_ms: number | null;
@@ -280,6 +282,7 @@ function mapRequestLog(row: RequestLogRow): RequestLogRecord {
     promptTokens: row.prompt_tokens,
     completionTokens: row.completion_tokens,
     totalTokens: row.total_tokens,
+    costUsd: row.cost_usd ?? 0,
     latencyMs: row.latency_ms,
     gatewayOverheadMs: row.gateway_overhead_ms,
     ttftMs: row.ttft_ms,
@@ -458,6 +461,8 @@ export interface GatewayStore {
   getAnalyticsSummary(): MaybePromise<AnalyticsSummary>;
   getSmtpSettings(): MaybePromise<SmtpSettings | null>;
   saveSmtpSettings(settings: SmtpSettings): MaybePromise<void>;
+  getGuardrailsSettings(): MaybePromise<GuardrailsSettings | null>;
+  saveGuardrailsSettings(settings: GuardrailsSettings): MaybePromise<void>;
 }
 
 const USER_JOIN_SQL = `
@@ -1266,9 +1271,9 @@ export class SqliteGatewayStore implements GatewayStore {
       `INSERT INTO request_logs (
         id, request_id, trace_id, user_id, user_email, role_name, virtual_key_id,
         provider, model, status_code, prompt_tokens, completion_tokens, total_tokens,
-        latency_ms, gateway_overhead_ms, ttft_ms, cache_hit, failover_from,
+        cost_usd, latency_ms, gateway_overhead_ms, ttft_ms, cache_hit, failover_from,
         retry_count, stream, error_message, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
     const tx = this.db.transaction((items: readonly RequestLogRecord[]) => {
       for (const l of items) {
@@ -1286,6 +1291,7 @@ export class SqliteGatewayStore implements GatewayStore {
           l.promptTokens,
           l.completionTokens,
           l.totalTokens,
+          l.costUsd,
           l.latencyMs,
           l.gatewayOverheadMs,
           l.ttftMs,
@@ -1365,6 +1371,7 @@ export class SqliteGatewayStore implements GatewayStore {
           total_tokens: number;
           prompt_tokens: number;
           completion_tokens: number;
+          total_cost_usd: number;
           error_count: number;
           cache_hit_count: number;
           avg_latency_ms: number;
@@ -1377,6 +1384,7 @@ export class SqliteGatewayStore implements GatewayStore {
            COALESCE(SUM(total_tokens), 0) AS total_tokens,
            COALESCE(SUM(prompt_tokens), 0) AS prompt_tokens,
            COALESCE(SUM(completion_tokens), 0) AS completion_tokens,
+           COALESCE(SUM(cost_usd), 0.0) AS total_cost_usd,
            COALESCE(SUM(CASE WHEN status_code >= 400 THEN 1 ELSE 0 END), 0) AS error_count,
            COALESCE(SUM(cache_hit), 0) AS cache_hit_count,
            COALESCE(AVG(latency_ms), 0) AS avg_latency_ms,
@@ -1397,6 +1405,7 @@ export class SqliteGatewayStore implements GatewayStore {
           provider: string;
           requests: number;
           totalTokens: number;
+          totalCostUsd: number;
           errorCount: number;
         },
         []
@@ -1405,6 +1414,7 @@ export class SqliteGatewayStore implements GatewayStore {
            provider,
            COUNT(*) AS requests,
            COALESCE(SUM(total_tokens), 0) AS totalTokens,
+           COALESCE(SUM(cost_usd), 0.0) AS totalCostUsd,
            COALESCE(SUM(CASE WHEN status_code >= 400 THEN 1 ELSE 0 END), 0) AS errorCount
          FROM request_logs
          GROUP BY provider
@@ -1413,11 +1423,20 @@ export class SqliteGatewayStore implements GatewayStore {
       .all();
 
     const byDay = this.db
-      .query<{ day: string; requests: number; totalTokens: number }, []>(
+      .query<
+        {
+          day: string;
+          requests: number;
+          totalTokens: number;
+          totalCostUsd: number;
+        },
+        []
+      >(
         `SELECT
            SUBSTR(created_at, 1, 10) AS day,
            COUNT(*) AS requests,
-           COALESCE(SUM(total_tokens), 0) AS totalTokens
+           COALESCE(SUM(total_tokens), 0) AS totalTokens,
+           COALESCE(SUM(cost_usd), 0.0) AS totalCostUsd
          FROM request_logs
          GROUP BY SUBSTR(created_at, 1, 10)
          ORDER BY day DESC
@@ -1426,12 +1445,22 @@ export class SqliteGatewayStore implements GatewayStore {
       .all()
       .reverse();
 
+    const userCosts = this.db
+      .query<{ user_id: string; total_cost: number }, []>(
+        `SELECT user_id, COALESCE(SUM(cost_usd), 0.0) AS total_cost FROM request_logs GROUP BY user_id`,
+      )
+      .all();
+    const userCostMap = new Map(
+      userCosts.map((u) => [u.user_id, u.total_cost]),
+    );
+
     const topUsers = this.listUsers().map((u) => ({
       userId: u.id,
       email: u.email,
       name: u.name,
       roleName: u.roleName,
       tokensUsed: u.tokensUsed,
+      totalCostUsd: Math.round((userCostMap.get(u.id) ?? 0) * 1000) / 1000,
       effectiveTokenLimit: u.effectiveTokenLimit,
     }));
 
@@ -1440,14 +1469,21 @@ export class SqliteGatewayStore implements GatewayStore {
       totalTokens: totals?.total_tokens ?? 0,
       promptTokens: totals?.prompt_tokens ?? 0,
       completionTokens: totals?.completion_tokens ?? 0,
+      totalCostUsd: Math.round((totals?.total_cost_usd ?? 0) * 1000) / 1000,
       errorCount: totals?.error_count ?? 0,
       cacheHitCount: totals?.cache_hit_count ?? 0,
       avgLatencyMs: Math.round((totals?.avg_latency_ms ?? 0) * 100) / 100,
       avgGatewayOverheadMs:
         Math.round((totals?.avg_overhead_ms ?? 0) * 100) / 100,
       activeUsers: activeUsersRow?.count ?? 0,
-      byProvider,
-      byDay,
+      byProvider: byProvider.map((p) => ({
+        ...p,
+        totalCostUsd: Math.round(p.totalCostUsd * 1000) / 1000,
+      })),
+      byDay: byDay.map((d) => ({
+        ...d,
+        totalCostUsd: Math.round(d.totalCostUsd * 1000) / 1000,
+      })),
       topUsers,
     };
   }
@@ -1473,6 +1509,32 @@ export class SqliteGatewayStore implements GatewayStore {
       .prepare(
         `INSERT INTO gateway_settings (key, value_json, updated_at)
          VALUES ('smtp', ?, ?)
+         ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at`,
+      )
+      .run(JSON.stringify(settings), new Date().toISOString());
+  }
+
+  getGuardrailsSettings(): GuardrailsSettings | null {
+    const row = this.db
+      .query<{ value_json: string }, []>(
+        `SELECT value_json FROM gateway_settings WHERE key = 'guardrails'`,
+      )
+      .get();
+    if (!row) {
+      return null;
+    }
+    try {
+      return JSON.parse(row.value_json) as GuardrailsSettings;
+    } catch {
+      return null;
+    }
+  }
+
+  saveGuardrailsSettings(settings: GuardrailsSettings): void {
+    this.db
+      .prepare(
+        `INSERT INTO gateway_settings (key, value_json, updated_at)
+         VALUES ('guardrails', ?, ?)
          ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at`,
       )
       .run(JSON.stringify(settings), new Date().toISOString());

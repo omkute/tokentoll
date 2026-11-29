@@ -11,6 +11,7 @@ import type {
   BudgetRequestRecord,
   BudgetRequestStatus,
   BudgetWindow,
+  GuardrailsSettings,
   InviteDeliveryStatus,
   InviteRecord,
   LogQueryFilter,
@@ -197,6 +198,7 @@ function mapRequestLog(row: Record<string, unknown>): RequestLogRecord {
     promptTokens: toNumber(row.prompt_tokens),
     completionTokens: toNumber(row.completion_tokens),
     totalTokens: toNumber(row.total_tokens),
+    costUsd: toNumber(row.cost_usd, 0),
     latencyMs: toNumber(row.latency_ms),
     gatewayOverheadMs: toNumber(row.gateway_overhead_ms),
     ttftMs: toNullableNumber(row.ttft_ms),
@@ -1036,7 +1038,7 @@ export class PostgresGatewayStore implements GatewayStore {
 
       for (const l of chunk) {
         const rowPlaceholders: string[] = [];
-        for (let c = 0; c < 22; c++) {
+        for (let c = 0; c < 23; c++) {
           rowPlaceholders.push(`$${p++}`);
         }
         valuePlaceholders.push(`(${rowPlaceholders.join(", ")})`);
@@ -1054,6 +1056,7 @@ export class PostgresGatewayStore implements GatewayStore {
           l.promptTokens,
           l.completionTokens,
           l.totalTokens,
+          l.costUsd,
           l.latencyMs,
           l.gatewayOverheadMs,
           l.ttftMs,
@@ -1070,7 +1073,7 @@ export class PostgresGatewayStore implements GatewayStore {
         `INSERT INTO request_logs (
           id, request_id, trace_id, user_id, user_email, role_name, virtual_key_id,
           provider, model, status_code, prompt_tokens, completion_tokens, total_tokens,
-          latency_ms, gateway_overhead_ms, ttft_ms, cache_hit, failover_from,
+          cost_usd, latency_ms, gateway_overhead_ms, ttft_ms, cache_hit, failover_from,
           retry_count, stream, error_message, created_at
         ) VALUES ${valuePlaceholders.join(", ")}`,
         params,
@@ -1140,6 +1143,7 @@ export class PostgresGatewayStore implements GatewayStore {
       total_tokens: string;
       prompt_tokens: string;
       completion_tokens: string;
+      total_cost_usd: string;
       error_count: string;
       cache_hit_count: string;
       avg_latency_ms: string;
@@ -1150,6 +1154,7 @@ export class PostgresGatewayStore implements GatewayStore {
          COALESCE(SUM(total_tokens), 0) AS total_tokens,
          COALESCE(SUM(prompt_tokens), 0) AS prompt_tokens,
          COALESCE(SUM(completion_tokens), 0) AS completion_tokens,
+         COALESCE(SUM(cost_usd), 0.0) AS total_cost_usd,
          COALESCE(SUM(CASE WHEN status_code >= 400 THEN 1 ELSE 0 END), 0) AS error_count,
          COALESCE(SUM(CASE WHEN cache_hit THEN 1 ELSE 0 END), 0) AS cache_hit_count,
          COALESCE(AVG(latency_ms), 0) AS avg_latency_ms,
@@ -1166,12 +1171,14 @@ export class PostgresGatewayStore implements GatewayStore {
       provider: string;
       requests: string;
       totalTokens: string;
+      totalCostUsd: string;
       errorCount: string;
     }>(
       `SELECT
          provider,
          COUNT(*) AS requests,
          COALESCE(SUM(total_tokens), 0) AS "totalTokens",
+         COALESCE(SUM(cost_usd), 0.0) AS "totalCostUsd",
          COALESCE(SUM(CASE WHEN status_code >= 400 THEN 1 ELSE 0 END), 0) AS "errorCount"
        FROM request_logs
        GROUP BY provider
@@ -1182,15 +1189,27 @@ export class PostgresGatewayStore implements GatewayStore {
       day: string;
       requests: string;
       totalTokens: string;
+      totalCostUsd: string;
     }>(
       `SELECT
          SUBSTRING(created_at::text, 1, 10) AS day,
          COUNT(*) AS requests,
-         COALESCE(SUM(total_tokens), 0) AS "totalTokens"
+         COALESCE(SUM(total_tokens), 0) AS "totalTokens",
+         COALESCE(SUM(cost_usd), 0.0) AS "totalCostUsd"
        FROM request_logs
        GROUP BY SUBSTRING(created_at::text, 1, 10)
        ORDER BY day DESC
        LIMIT 14`,
+    );
+
+    const userCostsRes = await this.pool.query<{
+      user_id: string;
+      total_cost: string;
+    }>(
+      `SELECT user_id, COALESCE(SUM(cost_usd), 0.0) AS total_cost FROM request_logs GROUP BY user_id`,
+    );
+    const userCostMap = new Map(
+      userCostsRes.rows.map((u) => [u.user_id, toNumber(u.total_cost, 0)]),
     );
 
     const allUsers = await this.listUsers();
@@ -1200,6 +1219,7 @@ export class PostgresGatewayStore implements GatewayStore {
       name: u.name,
       roleName: u.roleName,
       tokensUsed: u.tokensUsed,
+      totalCostUsd: Math.round((userCostMap.get(u.id) ?? 0) * 1000) / 1000,
       effectiveTokenLimit: u.effectiveTokenLimit,
     }));
 
@@ -1208,6 +1228,8 @@ export class PostgresGatewayStore implements GatewayStore {
       totalTokens: toNumber(totals?.total_tokens, 0),
       promptTokens: toNumber(totals?.prompt_tokens, 0),
       completionTokens: toNumber(totals?.completion_tokens, 0),
+      totalCostUsd:
+        Math.round(toNumber(totals?.total_cost_usd, 0) * 1000) / 1000,
       errorCount: toNumber(totals?.error_count, 0),
       cacheHitCount: toNumber(totals?.cache_hit_count, 0),
       avgLatencyMs: Math.round(toNumber(totals?.avg_latency_ms, 0) * 100) / 100,
@@ -1218,6 +1240,7 @@ export class PostgresGatewayStore implements GatewayStore {
         provider: r.provider,
         requests: toNumber(r.requests),
         totalTokens: toNumber(r.totalTokens),
+        totalCostUsd: Math.round(toNumber(r.totalCostUsd, 0) * 1000) / 1000,
         errorCount: toNumber(r.errorCount),
       })),
       byDay: byDayRes.rows
@@ -1225,6 +1248,7 @@ export class PostgresGatewayStore implements GatewayStore {
           day: r.day,
           requests: toNumber(r.requests),
           totalTokens: toNumber(r.totalTokens),
+          totalCostUsd: Math.round(toNumber(r.totalCostUsd, 0) * 1000) / 1000,
         }))
         .reverse(),
       topUsers,
@@ -1249,6 +1273,29 @@ export class PostgresGatewayStore implements GatewayStore {
     await this.pool.query(
       `INSERT INTO gateway_settings (key, value_json, updated_at)
        VALUES ('smtp', $1, $2)
+       ON CONFLICT (key) DO UPDATE SET value_json = EXCLUDED.value_json, updated_at = EXCLUDED.updated_at`,
+      [JSON.stringify(settings), new Date().toISOString()],
+    );
+  }
+
+  async getGuardrailsSettings(): Promise<GuardrailsSettings | null> {
+    const res = await this.pool.query<{ value_json: string }>(
+      `SELECT value_json FROM gateway_settings WHERE key = 'guardrails'`,
+    );
+    if (res.rows.length === 0) {
+      return null;
+    }
+    try {
+      return JSON.parse(res.rows[0]!.value_json) as GuardrailsSettings;
+    } catch {
+      return null;
+    }
+  }
+
+  async saveGuardrailsSettings(settings: GuardrailsSettings): Promise<void> {
+    await this.pool.query(
+      `INSERT INTO gateway_settings (key, value_json, updated_at)
+       VALUES ('guardrails', $1, $2)
        ON CONFLICT (key) DO UPDATE SET value_json = EXCLUDED.value_json, updated_at = EXCLUDED.updated_at`,
       [JSON.stringify(settings), new Date().toISOString()],
     );

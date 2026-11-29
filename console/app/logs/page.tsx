@@ -155,6 +155,7 @@ export default function LogsPage() {
                 <th className="px-3 py-2.5">Provider / Model</th>
                 <th className="px-3 py-2.5">Status</th>
                 <th className="px-3 py-2.5">Tokens (P/C/Tot)</th>
+                <th className="px-3 py-2.5">Est. Cost</th>
                 <th className="px-3 py-2.5">Latency (Overhead)</th>
                 <th className="px-3 py-2.5">Flags</th>
               </tr>
@@ -163,7 +164,7 @@ export default function LogsPage() {
               {logs.length === 0 ? (
                 <tr>
                   <td
-                    colSpan={7}
+                    colSpan={8}
                     className="px-3 py-8 text-center text-[var(--fg-muted)]"
                   >
                     No logs match the current filters.
@@ -207,6 +208,9 @@ export default function LogsPage() {
                     <td className="px-3 py-2 font-mono">
                       {log.promptTokens}/{log.completionTokens}/
                       <span className="font-semibold">{log.totalTokens}</span>
+                    </td>
+                    <td className="px-3 py-2 font-mono text-[#33C09E]">
+                      ${(log.costUsd ?? 0).toFixed(4)}
                     </td>
                     <td className="px-3 py-2 font-mono">
                       {log.latencyMs}ms{" "}

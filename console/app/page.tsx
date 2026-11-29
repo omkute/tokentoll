@@ -312,7 +312,7 @@ export default function DashboardPage() {
       </div>
 
       {/* KPI Row */}
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
         <div className="rounded-xl border bg-[var(--surface)] p-4">
           <div className="flex items-center justify-between text-xs text-[var(--fg-muted)]">
             <span>Total Tokens</span>
@@ -324,6 +324,19 @@ export default function DashboardPage() {
           <div className="mt-1 font-mono text-[11px] text-[var(--fg-muted)]">
             Prompt {formatTokens(summary?.promptTokens ?? 0)} · Comp{" "}
             {formatTokens(summary?.completionTokens ?? 0)}
+          </div>
+        </div>
+
+        <div className="rounded-xl border bg-[var(--surface)] p-4">
+          <div className="flex items-center justify-between text-xs text-[var(--fg-muted)]">
+            <span>Total Spend</span>
+            <Coins className="h-4 w-4 text-[#33C09E]" />
+          </div>
+          <div className="mt-2 font-mono text-2xl font-semibold">
+            ${(summary?.totalCostUsd ?? 0).toFixed(4)}
+          </div>
+          <div className="mt-1 font-mono text-[11px] text-[var(--fg-muted)]">
+            Est. LLM provider cost
           </div>
         </div>
 
@@ -445,6 +458,7 @@ export default function DashboardPage() {
                 <th className="py-2 pr-4">Member</th>
                 <th className="py-2 pr-4">Role</th>
                 <th className="py-2 pr-4">Used / Limit</th>
+                <th className="py-2 pr-4">Est. Spend</th>
                 <th className="py-2">Utilization</th>
               </tr>
             </thead>
@@ -475,6 +489,9 @@ export default function DashboardPage() {
                     <td className="py-2.5 pr-4 font-mono">
                       {formatTokens(u.tokensUsed)} /{" "}
                       {formatTokens(u.effectiveTokenLimit)}
+                    </td>
+                    <td className="py-2.5 pr-4 font-mono text-[#33C09E]">
+                      ${(u.totalCostUsd ?? 0).toFixed(4)}
                     </td>
                     <td className="py-2.5">
                       {u.effectiveTokenLimit === null ? (

@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import { calculateCostUsd } from "../analytics/pricing.js";
 import type { GatewayConfig } from "../config.js";
 import { BudgetExceededError, type GatewayStore } from "../db/client.js";
 import type { ProviderConfigRecord, ProviderKind } from "../db/types.js";
@@ -25,6 +26,7 @@ import type { ConcurrencyGate } from "../reliability/concurrency.js";
 import type { GatewayCache, GatewayRateLimiter } from "../reliability/redis.js";
 import { withExponentialRetries } from "../reliability/retry.js";
 import { decryptSecret, hashToken } from "../security/crypto.js";
+import { evaluateGuardrails } from "../security/guardrails.js";
 
 export interface GatewayRuntimeDeps {
   readonly config: GatewayConfig;
@@ -278,8 +280,8 @@ export function registerGatewayRoutes(
           });
       }
 
-      const chatReq = parseChatRequest(request.body);
-      if (!chatReq) {
+      const rawChatReq = parseChatRequest(request.body);
+      if (!rawChatReq) {
         return reply.code(400).send({
           error: {
             message: "Invalid chat completion request payload",
@@ -287,6 +289,27 @@ export function registerGatewayRoutes(
           },
         });
       }
+
+      const guardrails = await deps.store.getGuardrailsSettings();
+      const guardrailRes = evaluateGuardrails(rawChatReq.messages, guardrails);
+      if (!guardrailRes.allowed) {
+        deps.metrics.recordGuardrailBlocked();
+        return reply.code(400).send({
+          error: {
+            message:
+              guardrailRes.reason ?? "Request blocked by enterprise guardrails",
+            type: "guardrail_violation",
+          },
+        });
+      }
+      if (guardrailRes.piiRedactedCount > 0) {
+        deps.metrics.recordPiiRedacted(guardrailRes.piiRedactedCount);
+      }
+
+      const chatReq: ChatCompletionRequest =
+        guardrailRes.piiRedactedCount > 0
+          ? { ...rawChatReq, messages: guardrailRes.sanitizedMessages }
+          : rawChatReq;
 
       const roleAllowed = isModelAllowed(chatReq.model, user.allowedModels);
       const keyAllowed =
@@ -375,6 +398,7 @@ export function registerGatewayRoutes(
             promptTokens: 0,
             completionTokens: 0,
             totalTokens: 0,
+            costUsd: 0,
             latencyMs: totalLatencyMs,
             gatewayOverheadMs: totalLatencyMs,
             ttftMs: null,
@@ -460,6 +484,12 @@ export function registerGatewayRoutes(
               Math.round(totalLatencyMs - upstreamMs),
             );
 
+            const costUsd = calculateCostUsd(
+              candidate.model,
+              responsePayload.usage.prompt_tokens,
+              responsePayload.usage.completion_tokens,
+            );
+
             deps.metrics.recordRequest({
               provider: providerKind,
               model: candidate.model,
@@ -484,6 +514,7 @@ export function registerGatewayRoutes(
               promptTokens: responsePayload.usage.prompt_tokens,
               completionTokens: responsePayload.usage.completion_tokens,
               totalTokens,
+              costUsd,
               latencyMs: totalLatencyMs,
               gatewayOverheadMs: overheadMs,
               ttftMs: null,
@@ -544,6 +575,7 @@ export function registerGatewayRoutes(
           promptTokens: 0,
           completionTokens: 0,
           totalTokens: 0,
+          costUsd: 0,
           latencyMs: totalLatencyMs,
           gatewayOverheadMs: totalLatencyMs,
           ttftMs: null,
@@ -703,6 +735,12 @@ export function registerGatewayRoutes(
       const overheadMs = Math.max(0, Math.round(totalLatencyMs - upstreamMs));
       const statusCode = streamErrorMsg ? 500 : 200;
 
+      const costUsd = calculateCostUsd(
+        chosenModel,
+        promptTokens,
+        finalCompletion,
+      );
+
       deps.metrics.recordRequest({
         provider: chosenProvider,
         model: chosenModel,
@@ -727,6 +765,7 @@ export function registerGatewayRoutes(
         promptTokens,
         completionTokens: finalCompletion,
         totalTokens,
+        costUsd,
         latencyMs: totalLatencyMs,
         gatewayOverheadMs: overheadMs,
         ttftMs,

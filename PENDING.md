@@ -11,3 +11,5 @@ All roadmap and production infrastructure items specified for the TokenToll High
 - [x] **Docker & Docker Compose Stack**: Multi-stage `Dockerfile` and `docker-compose.yml` orchestrating Gateway, Next.js Console, PostgreSQL 16, Redis 7, Prometheus, and Grafana.
 - [x] **Grafana Dashboards**: Pre-provisioned Prometheus datasource and comprehensive dashboard JSON measuring throughput (RPS), p50/p95/p99 latency, token consumption, cache hits, and circuit breakers.
 - [x] **Vercel Multi-Service Deployment**: `vercel.json` configured with services mode (`app` and `console`), runtime service bindings (`GATEWAY_URL` and `CONSOLE_URL`), and unified domain routing.
+- [x] **Enterprise Guardrails & PII Protection**: Real-time prompt inspection, PII entity redaction (Email, Phone, SSN, Credit Cards with Luhn check, API keys), prompt injection heuristics (DAN, jailbreaks, instruction overrides), and forbidden topic blocking.
+- [x] **Model Pricing & Spend Analytics Engine**: Accurate per-request USD cost calculation across all LLM providers, telemetry log instrumentation, Prometheus metrics, and employee spend utilization tracking.

@@ -1,7 +1,12 @@
 import type { FastifyInstance } from "fastify";
 import type { GatewayConfig } from "../config.js";
 import type { GatewayStore } from "../db/client.js";
-import type { BudgetWindow, ProviderKind, UserStatus } from "../db/types.js";
+import type {
+  BudgetWindow,
+  GuardrailsSettings,
+  ProviderKind,
+  UserStatus,
+} from "../db/types.js";
 import { sendInviteEmail } from "../email/mailer.js";
 import type { MetricsRegistry } from "../observability/metrics.js";
 import type { TelemetryPipeline } from "../observability/telemetry.js";
@@ -493,6 +498,54 @@ export function registerAdminRoutes(
     });
 
     return { ok: true };
+  });
+
+  app.get("/api/admin/settings/guardrails", async (request, reply) => {
+    if (!(await requireAdminUser(request, reply, store))) {
+      return;
+    }
+    const settings = (await store.getGuardrailsSettings()) ?? {
+      piiRedactionEnabled: false,
+      promptInjectionFilterEnabled: false,
+      blockedKeywords: [],
+    };
+    return settings;
+  });
+
+  app.put("/api/admin/settings/guardrails", async (request, reply) => {
+    if (!(await requireAdminUser(request, reply, store))) {
+      return;
+    }
+    const body = request.body as {
+      piiRedactionEnabled?: boolean;
+      promptInjectionFilterEnabled?: boolean;
+      blockedKeywords?: string[];
+    } | null;
+
+    const current = (await store.getGuardrailsSettings()) ?? {
+      piiRedactionEnabled: false,
+      promptInjectionFilterEnabled: false,
+      blockedKeywords: [],
+    };
+
+    const updated: GuardrailsSettings = {
+      piiRedactionEnabled:
+        typeof body?.piiRedactionEnabled === "boolean"
+          ? body.piiRedactionEnabled
+          : current.piiRedactionEnabled,
+      promptInjectionFilterEnabled:
+        typeof body?.promptInjectionFilterEnabled === "boolean"
+          ? body.promptInjectionFilterEnabled
+          : current.promptInjectionFilterEnabled,
+      blockedKeywords: Array.isArray(body?.blockedKeywords)
+        ? body.blockedKeywords
+            .filter((k) => typeof k === "string" && k.trim().length > 0)
+            .map((k) => k.trim())
+        : current.blockedKeywords,
+    };
+
+    await store.saveGuardrailsSettings(updated);
+    return updated;
   });
 
   app.post("/api/admin/benchmark", async (request, reply) => {

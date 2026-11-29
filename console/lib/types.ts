@@ -106,8 +106,15 @@ export interface RequestLog {
   failoverFrom: string | null;
   retryCount: number;
   stream: boolean;
+  costUsd?: number;
   errorMessage: string | null;
   createdAt: string;
+}
+
+export interface GuardrailsSettings {
+  piiRedactionEnabled: boolean;
+  promptInjectionFilterEnabled: boolean;
+  blockedKeywords: string[];
 }
 
 export interface AnalyticsSummary {
@@ -115,6 +122,7 @@ export interface AnalyticsSummary {
   totalTokens: number;
   promptTokens: number;
   completionTokens: number;
+  totalCostUsd?: number;
   errorCount: number;
   cacheHitCount: number;
   avgLatencyMs: number;
@@ -124,12 +132,14 @@ export interface AnalyticsSummary {
     provider: string;
     requests: number;
     totalTokens: number;
+    totalCostUsd?: number;
     errorCount: number;
   }>;
   byDay: Array<{
     day: string;
     requests: number;
     totalTokens: number;
+    totalCostUsd?: number;
   }>;
   topUsers: Array<{
     userId: string;
@@ -137,6 +147,7 @@ export interface AnalyticsSummary {
     name: string;
     roleName: string;
     tokensUsed: number;
+    totalCostUsd?: number;
     effectiveTokenLimit: number | null;
   }>;
 }

@@ -28,6 +28,8 @@ Inspired by [Bifrost](https://github.com/maximhq/bifrost), TokenToll features a 
 - **Bifrost-Formatted Virtual Keys**: Prefixed `sk-bf-<random32>` opaque tokens with SHA-256 hashes stored in the database.
 - **Email Invite Onboarding**: SMTP email delivery with built-in Dev Outbox fallback for instant copyable onboarding links.
 - **Budget Requests**: Employees request additional token quotas; Admins review and approve with one-click limit adjustments.
+- **Enterprise Guardrails & PII Protection**: Real-time redaction of sensitive entities (Email, Phone, SSN, Credit Cards with Luhn check, API tokens), prompt injection heuristic filtering, and blocked keywords.
+- **Model Cost Calculation & Spend Tracking**: Granular USD cost estimation per request across all providers (OpenAI, Gemini, Anthropic, Bedrock, Ollama, Mock) tracked in telemetry, logs, and dashboard.
 
 ### 3. High-Throughput Reliability Engine
 

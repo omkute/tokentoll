@@ -93,6 +93,7 @@ export class OtelExporter {
         toOtelAttribute("tokentoll.gateway_overhead_ms", log.gatewayOverheadMs),
         toOtelAttribute("tokentoll.cache_hit", log.cacheHit),
         toOtelAttribute("tokentoll.retry_count", log.retryCount),
+        toOtelAttribute("tokentoll.cost_usd", log.costUsd),
         toOtelAttribute("tokentoll.stream", log.stream),
       ];
 
