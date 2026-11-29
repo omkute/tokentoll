@@ -48,6 +48,9 @@ services:
       MASTER_ENCRYPTION_KEY: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
       SESSION_SECRET: "tokentoll_super_secret_session_key_32chars"
       MAX_CONCURRENT_REQUESTS: "1024"
+      SEED_DEFAULT_ADMIN: "true"
+      DEFAULT_ADMIN_EMAIL: "admin@tokentoll.local"
+      DEFAULT_ADMIN_PASSWORD: "admin@tokentoll.local"
     ports:
       - "3000:3000"
     depends_on:
@@ -60,6 +63,8 @@ services:
     build:
       context: .
       target: console
+      args:
+        GATEWAY_URL: "http://gateway:3000"
     container_name: tokentoll-console
     restart: unless-stopped
     environment:

@@ -12,6 +12,8 @@ RUN cd console && bun install --frozen-lockfile
 
 # --- Gateway Builder ---
 FROM deps AS builder
+ARG GATEWAY_URL=http://gateway:3000
+ENV GATEWAY_URL=${GATEWAY_URL}
 COPY src ./src
 COPY scripts ./scripts
 RUN bun run build
@@ -33,11 +35,14 @@ CMD ["bun", "src/server.ts"]
 # --- Console Production Runner ---
 FROM base AS console
 ENV NODE_ENV=production
+ENV GATEWAY_URL=http://gateway:3000
+ENV GATEWAY_API_URL=http://gateway:3000
 WORKDIR /app/console
 COPY --from=deps /app/console/node_modules ./node_modules
 COPY --from=builder /app/console/.next ./.next
 COPY --from=builder /app/console/package.json ./package.json
 COPY --from=builder /app/console/public ./public
+COPY --from=builder /app/console/proxy.ts ./proxy.ts
 
 EXPOSE 3001
 CMD ["bun", "run", "start"]

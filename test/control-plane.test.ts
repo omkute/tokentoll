@@ -185,4 +185,43 @@ describe("control plane APIs & RBAC", () => {
       await ctx.app.close();
     }
   });
+
+  test("auto-seeds default admin credentials when SEED_DEFAULT_ADMIN is enabled", async () => {
+    const config = loadConfig({
+      DATABASE_PATH: ":memory:",
+      SEED_DEFAULT_ADMIN: "true",
+      DEFAULT_ADMIN_EMAIL: "admin@tokentoll.local",
+      DEFAULT_ADMIN_PASSWORD: "admin@tokentoll.local",
+    });
+    const ctx = await createGatewayApp({ config });
+
+    try {
+      const statusRes = await ctx.app.inject({
+        method: "GET",
+        url: "/api/auth/status",
+      });
+      expect(statusRes.statusCode).toBe(200);
+      expect((statusRes.json() as { initialized: boolean }).initialized).toBe(
+        true,
+      );
+
+      const loginRes = await ctx.app.inject({
+        method: "POST",
+        url: "/api/auth/login",
+        payload: {
+          email: "admin@tokentoll.local",
+          password: "admin@tokentoll.local",
+        },
+      });
+      expect(loginRes.statusCode).toBe(200);
+      const user = (
+        loginRes.json() as { user: { email: string; isAdmin: boolean } }
+      ).user;
+      expect(user.email).toBe("admin@tokentoll.local");
+      expect(user.isAdmin).toBe(true);
+      expect(loginRes.headers["set-cookie"]).toBeDefined();
+    } finally {
+      await ctx.app.close();
+    }
+  });
 });

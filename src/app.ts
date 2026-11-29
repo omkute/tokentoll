@@ -25,6 +25,7 @@ import {
   type GatewayCache,
   type GatewayRateLimiter,
 } from "./reliability/redis.js";
+import { generateVirtualKey, hashPassword } from "./security/crypto.js";
 
 export interface GatewayAppContext {
   readonly app: FastifyInstance;
@@ -48,6 +49,28 @@ export async function createGatewayApp(options?: {
     store = pgStore;
   } else {
     store = new SqliteGatewayStore(config.databasePath);
+  }
+
+  if (config.seedDefaultAdmin && (await store.countUsers()) === 0) {
+    const adminRole = await store.getRoleByName("admin");
+    if (adminRole) {
+      const email = config.defaultAdminEmail;
+      const pass = config.defaultAdminPassword;
+      const adminUser = await store.createUser({
+        email,
+        name: "Administrator",
+        passwordHash: hashPassword(pass),
+        roleId: adminRole.id,
+        isAdmin: true,
+      });
+      const initialKey = generateVirtualKey();
+      await store.createVirtualKey({
+        userId: adminUser.id,
+        name: "admin-default",
+        keyPrefix: initialKey.prefix,
+        keyHash: initialKey.hash,
+      });
+    }
   }
 
   const otelExporter = config.otelExporterOtlpEndpoint
