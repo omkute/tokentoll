@@ -1,4 +1,5 @@
 import { NormalizedProviderError } from "../domain/provider-contracts.js";
+import { DomainValidationError } from "../domain/validation.js";
 import { CredentialResolutionError } from "../domain/provider-credentials.js";
 import { KeyLifecycleError } from "../domain/tenant-identity.js";
 
@@ -97,6 +98,8 @@ export class ProxyError extends Error {
 
 export function normalizeProxyError(error: unknown): ProxyError {
   if (error instanceof ProxyError) return error;
+  if (error instanceof DomainValidationError)
+    return new ProxyError("invalid_provider_response");
   if (error instanceof KeyLifecycleError) return new ProxyError(error.code);
   if (error instanceof CredentialResolutionError)
     return new ProxyError("credential_unavailable");

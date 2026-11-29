@@ -5,6 +5,7 @@ import type { ModelDeployment } from "./domain/model-deployment.js";
 import type { ProviderAdapter } from "./domain/provider-adapter.js";
 import type { ProviderCredentialStore } from "./domain/provider-credentials.js";
 import type { TenantRegistry } from "./domain/tenant-identity.js";
+import type { TokenAccountingRecord } from "./domain/token-accounting.js";
 import {
   createCircuitRegistry,
   type CircuitRegistry,
@@ -14,6 +15,12 @@ import { registerChatCompletions } from "./http/chat-completions.js";
 import { registerKeys } from "./http/keys.js";
 import { registerTeams } from "./http/teams.js";
 import { createMockChat } from "./mock-chat.js";
+
+declare module "fastify" {
+  interface FastifyRequest {
+    tokenAccounting: TokenAccountingRecord | null;
+  }
+}
 
 export interface CreateAppOptions {
   readonly tenantRegistry: TenantRegistry;
@@ -30,6 +37,7 @@ export function createApp(options: CreateAppOptions): FastifyInstance {
   const app = fastify({ logger: false });
   app.decorateRequest("tenantContext", null);
   app.decorateRequest("authorizationDecision", null);
+  app.decorateRequest("tokenAccounting", null);
   const mock = createMockChat();
   const adapters = new Map<string, ProviderAdapter>([
     ["mock", options.adapter ?? mock.adapter],

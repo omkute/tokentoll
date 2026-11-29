@@ -184,6 +184,21 @@ describe("createGenerationResponse", () => {
     );
   });
 
+  test("rejects cache-read tokens greater than input tokens", () => {
+    expectInvalidResponse(
+      {
+        content: "Hello",
+        finishReason: "stop",
+        usage: {
+          inputTokens: 1,
+          outputTokens: 1,
+          cacheReadTokens: 2,
+        },
+      },
+      ["usage.cacheReadTokens"],
+    );
+  });
+
   test("rejects unsupported finish reasons and provider usage fields", () => {
     expectInvalidResponse(
       {
@@ -336,6 +351,21 @@ describe("createStreamEvent", () => {
       }
     },
   );
+
+  test("rejects cache-inconsistent stream usage", () => {
+    try {
+      createStreamEvent({
+        type: "usage",
+        usage: { inputTokens: 1, outputTokens: 1, cacheReadTokens: 2 },
+      });
+      throw new Error("Expected stream-event construction to fail");
+    } catch (error) {
+      expect(error).toBeInstanceOf(DomainValidationError);
+      expect((error as DomainValidationError).invalidPaths).toEqual([
+        "usage.cacheReadTokens",
+      ]);
+    }
+  });
 
   test("rejects provider-specific event shapes", () => {
     try {

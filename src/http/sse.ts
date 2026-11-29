@@ -252,6 +252,7 @@ export async function streamChatCompletion(
   control: StreamControl,
   includeUsage: boolean,
   model: string,
+  recordAccounting?: (usage: NormalizedUsage | undefined) => void,
 ): Promise<boolean> {
   const iterator = events[Symbol.asyncIterator]();
   const validator = createStreamSequenceValidator();
@@ -334,6 +335,7 @@ export async function streamChatCompletion(
           await writer.write(chunks.usageChunk(usage));
         }
         await writer.writeDone();
+        recordAccounting?.(validator.usage);
         return true;
       }
       if (event.type === "content_delta") {

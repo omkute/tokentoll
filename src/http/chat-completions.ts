@@ -29,12 +29,16 @@ import {
   streamChatCompletion,
   type StreamControl,
 } from "./sse.js";
+import { DomainValidationError } from "../domain/validation.js";
 import { normalizeProxyError, ProxyError } from "./proxy-errors.js";
+import { createTokenAccountingRecord } from "../domain/token-accounting.js";
 
 declare module "fastify" {
   interface FastifyRequest {
     tenantContext: TenantContext | null;
     authorizationDecision: AuthorizationDecision | null;
+    tokenAccounting:
+      import("../domain/token-accounting.js").TokenAccountingRecord | null;
   }
 }
 
@@ -168,12 +172,17 @@ export function registerChatCompletions(
 
   function mapAdapterError(error: unknown): ProxyError {
     if (error instanceof ProxyError) return error;
+    if (error instanceof DomainValidationError)
+      return new ProxyError("invalid_provider_response");
     if (error instanceof NormalizedProviderError) {
       return normalizeProxyError(error);
     }
     return new ProxyError("internal_error");
   }
   app.register(async (proxy) => {
+    if (!proxy.hasRequestDecorator("tokenAccounting")) {
+      proxy.decorateRequest("tokenAccounting", null);
+    }
     let active = 0;
     // Set synchronously at the start of preClose. From that moment new
     // streaming requests are rejected before admission, so the stream
@@ -379,9 +388,23 @@ export function registerChatCompletions(
                   }
                 }
                 if (succeededAttempt) {
-                  return reply
-                    .type("application/json")
-                    .send(serializeChatResponse(generatedResponse));
+                  const serialized = serializeChatResponse(generatedResponse);
+                  const normalized =
+                    createGenerationResponse(generatedResponse);
+                  const tenantContext = request.tenantContext;
+                  if (tenantContext !== null) {
+                    request.tokenAccounting = createTokenAccountingRecord({
+                      tenantId: tenantContext.tenantId,
+                      keyId: tenantContext.keyId,
+                      ...(tenantContext.teamId !== undefined
+                        ? { teamId: tenantContext.teamId }
+                        : {}),
+                      deploymentId: deployment.deploymentId,
+                      stream: false,
+                      usage: normalized.usage,
+                    });
+                  }
+                  return reply.type("application/json").send(serialized);
                 }
               }
               if (lastError !== undefined) {
@@ -527,6 +550,20 @@ export function registerChatCompletions(
                   control,
                   parsed.includeUsage,
                   CHAT_MODEL,
+                  (usage) => {
+                    const tenantContext = request.tenantContext;
+                    if (tenantContext === null) return;
+                    request.tokenAccounting = createTokenAccountingRecord({
+                      tenantId: tenantContext.tenantId,
+                      keyId: tenantContext.keyId,
+                      ...(tenantContext.teamId !== undefined
+                        ? { teamId: tenantContext.teamId }
+                        : {}),
+                      deploymentId: deployment.deploymentId,
+                      stream: true,
+                      ...(usage !== undefined ? { usage } : {}),
+                    });
+                  },
                 );
                 if (completedCleanly) {
                   breaker?.recordSuccess();

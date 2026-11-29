@@ -164,6 +164,11 @@ function createUsage(
     }
   }
 
+  if (valid && values.cacheReadTokens > values.inputTokens) {
+    invalidPaths.push(`${path}.cacheReadTokens`);
+    valid = false;
+  }
+
   return valid ? (Object.freeze(values) as NormalizedUsage) : undefined;
 }
 

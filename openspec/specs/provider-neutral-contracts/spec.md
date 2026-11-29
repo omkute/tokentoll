@@ -22,7 +22,7 @@ The gateway SHALL represent a generation request as an immutable ordered list of
 
 ### Requirement: Normalized generation response and usage
 
-The gateway SHALL represent a completed generation with neutral text content, a finish reason, and usage counts. Input, output, and cache-read token counts MUST be non-negative integers and MUST NOT contain provider-specific usage objects.
+The gateway SHALL represent a completed generation with neutral text content, a finish reason, and usage counts. Input, output, and cache-read token counts MUST be safe non-negative integers, cache-read token counts MUST NOT exceed input token counts, and MUST NOT contain provider-specific usage objects.
 
 #### Scenario: Successful response normalization
 
@@ -31,7 +31,7 @@ The gateway SHALL represent a completed generation with neutral text content, a 
 
 #### Scenario: Invalid normalized usage
 
-- **WHEN** a response contains a negative, fractional, or missing required token count
+- **WHEN** a response contains a negative, fractional, unsafe, missing required, or cache-inconsistent token count
 - **THEN** contract validation rejects the response
 
 ### Requirement: Normalized provider errors
