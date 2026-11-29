@@ -2,8 +2,14 @@ import { randomUUID } from "node:crypto";
 import type { FastifyInstance } from "fastify";
 import {
   estimateContextTokens,
+  estimateRequestTokens,
   type DeploymentRouter,
 } from "../domain/deployment-eligibility.js";
+import {
+  createBudgetLedger,
+  type BudgetLedger,
+  type BudgetReservation,
+} from "../domain/budget-ledger.js";
 import {
   createGenerationRequest,
   createGenerationResponse,
@@ -32,7 +38,11 @@ import {
 import { DomainValidationError } from "../domain/validation.js";
 import { normalizeProxyError, ProxyError } from "./proxy-errors.js";
 import { createTokenAccountingRecord } from "../domain/token-accounting.js";
-import { calculateTokenCost } from "../domain/deployment-pricing.js";
+import type { TokenAccountingRecord } from "../domain/token-accounting.js";
+import {
+  calculateProjectedCost,
+  calculateTokenCost,
+} from "../domain/deployment-pricing.js";
 
 declare module "fastify" {
   interface FastifyRequest {
@@ -40,6 +50,10 @@ declare module "fastify" {
     authorizationDecision: AuthorizationDecision | null;
     tokenAccounting:
       import("../domain/token-accounting.js").TokenAccountingRecord | null;
+  }
+  interface FastifyInstance {
+    /** In-process reservation ledger for this app instance. Never serialized. */
+    budgetLedger: BudgetLedger;
   }
 }
 
@@ -162,6 +176,29 @@ export function registerChatCompletions(
 ): void {
   const deadlineMs = requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
   const resilience = resilienceConfig ?? DEFAULT_RESILIENCE_CONFIG;
+  // One ledger per registration, built from the validated registry at
+  // startup: one entry per tenant with a configured budget, none created
+  // afterwards. Tenants without a budget reserve through it without counters.
+  const budgetLedger = createBudgetLedger(tenantRegistry.tenants);
+  app.decorate("budgetLedger", budgetLedger);
+
+  /**
+   * Finalizes the reservation exactly once from the completed accounting
+   * record: a present cost consumes itself and refunds the difference, a
+   * completed record with unknown cost consumes the full reservation, and no
+   * record — an adapter failure, a deadline, a client abort, or shutdown —
+   * refunds everything. Late or duplicate finalization is a no-op.
+   */
+  function finalizeReservation(
+    reservation: BudgetReservation,
+    record: TokenAccountingRecord | null,
+  ): void {
+    if (record === null) {
+      budgetLedger.release(reservation);
+      return;
+    }
+    budgetLedger.settle(reservation, record.cost?.totalMicros);
+  }
 
   function isRetryableError(error: unknown): boolean {
     return (
@@ -302,11 +339,29 @@ export function registerChatCompletions(
             throw new ProxyError("credential_unavailable");
         }
 
+        // Reserve a conservative projection for the initially selected
+        // deployment after eligibility and credential resolution, and before
+        // the closing and admission checks: a denied request consumes no
+        // permit, precedes gateway_busy, and never reaches an adapter.
+        const reservation = budgetLedger.reserve(
+          request.tenantContext.tenantId,
+          calculateProjectedCost(
+            initialSelected.deployment.prices,
+            estimateRequestTokens(parsed.request),
+          ),
+        );
+        if (reservation === undefined) throw new ProxyError("budget_exhausted");
+
         // Once closing begins, new streaming requests are refused before
         // admission so they can never outlive the preClose abort loop.
-        // Non-streaming requests keep draining through shutdown.
-        if (parsed.stream && closing) throw new ProxyError("gateway_busy");
-        if (active >= 64) throw new ProxyError("gateway_busy");
+        // Non-streaming requests keep draining through shutdown. A request
+        // denied by either check returns its reservation before responding.
+        const releaseAndBusy = (): ProxyError => {
+          budgetLedger.release(reservation);
+          return new ProxyError("gateway_busy");
+        };
+        if (parsed.stream && closing) throw releaseAndBusy();
+        if (active >= 64) throw releaseAndBusy();
         active++;
         try {
           if (!parsed.stream) {
@@ -618,6 +673,7 @@ export function registerChatCompletions(
           }
         } finally {
           active--;
+          finalizeReservation(reservation, request.tokenAccounting);
         }
       },
     );

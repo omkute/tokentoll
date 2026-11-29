@@ -8,7 +8,7 @@ Defines the tenant and virtual-key registry, opaque bearer-key authentication, a
 
 ### Requirement: Tenant and key registry
 
-The service SHALL load one tenant registry at startup from `TENANT_KEYS_FILE` when configured and present, or from `TENANT_KEYS` otherwise. The registry MUST contain at least one tenant. Every tenant MUST have a stable identifier, a non-blank display name, an explicit boolean `enabled` fact, one or more role definitions, an optional `teams` array (defaulting to empty), and between 1 and 256 key records. Every key record MUST have a stable key identifier, a SHA-256 hex digest, an explicit boolean `enabled` fact, between 1 and 16 roles from its own tenant, and an optional `teamId` referencing a team in the same tenant.
+The service SHALL load one tenant registry at startup from `TENANT_KEYS_FILE` when configured and present, or from `TENANT_KEYS` otherwise. The registry MUST contain at least one tenant. Every tenant MUST have a stable identifier, a non-blank display name, an explicit boolean `enabled` fact, one or more role definitions, an optional `teams` array (defaulting to empty), an optional `budget` object, and between 1 and 256 key records. A present `budget` MUST contain a supported ISO currency and a safe non-negative integer `limitMicros`, and MUST contain no other fields. Every key record MUST have a stable key identifier, a SHA-256 hex digest, an explicit boolean `enabled` fact, between 1 and 16 roles from its own tenant, and an optional `teamId` referencing a team in the same tenant.
 
 #### Scenario: Valid registry is accepted
 
@@ -49,6 +49,21 @@ The service SHALL load one tenant registry at startup from `TENANT_KEYS_FILE` wh
 
 - **WHEN** a key carries a `teamId` referencing a team in its own tenant
 - **THEN** the registry accepts the key with that membership
+
+#### Scenario: Valid tenant budget is accepted
+
+- **WHEN** a tenant defines `budget` with a supported currency and a safe non-negative integer `limitMicros`
+- **THEN** the registry accepts the tenant with that budget
+
+#### Scenario: Invalid tenant budget is rejected
+
+- **WHEN** a tenant `budget` is not an object, has an unsupported currency, has a negative, fractional, or unsafe `limitMicros`, or has an unknown field
+- **THEN** registry validation rejects the configuration with the invalid field path and without the amount or tenant identifier
+
+#### Scenario: Budget is preserved across registry mutations
+
+- **WHEN** a key or team mutation rewrites the registry
+- **THEN** every tenant budget is preserved unchanged
 
 ### Requirement: Registry integrity
 

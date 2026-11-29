@@ -369,6 +369,66 @@ Registry shape addition:
 }
 ```
 
+#### Tenant budgets
+
+A tenant may carry one optional `budget` object in the same registry document
+(`TENANT_KEYS` or `TENANT_KEYS_FILE`). This example is a complete, valid
+registry:
+
+```json
+{
+  "tenants": [
+    {
+      "id": "local",
+      "name": "Local",
+      "enabled": true,
+      "budget": { "currency": "USD", "limitMicros": 5000000 },
+      "roles": [
+        {
+          "id": "chat-user",
+          "enabled": true,
+          "permissions": ["chat.completions.create"]
+        }
+      ],
+      "keys": [
+        {
+          "id": "key-0123456789abcdef",
+          "hash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "enabled": true,
+          "roles": ["chat-user"]
+        }
+      ]
+    }
+  ]
+}
+```
+
+- **Currency constraint**: `budget.currency` must be a supported ISO currency
+  code and must equal the single currency of the deployment catalog. A budget
+  with any other currency fails startup before the HTTP listener opens, with a
+  value-free diagnostic naming only `TENANT_KEYS` or `TENANT_KEYS_FILE` and the
+  `registry.tenants[i].budget.currency` field path — never the currency value,
+  the amount, or the tenant identifier.
+- **Shape**: `budget` is an object with exactly `currency` and `limitMicros`.
+  `limitMicros` must be a safe non-negative integer of micros; a non-object
+  value, a negative, fractional, or unsafe limit, or any unknown field fails
+  startup the same way. A `limitMicros` of `0` is accepted and denies every
+  request whose projection is positive.
+- **Scope**: the budget belongs to the tenant only. Every key of that tenant —
+  including keys assigned to a team — draws from the same single counter, and
+  no key-, team-, or deployment-scoped budget exists. Client-supplied body,
+  header, query, path, key, or team identifiers never select a budget.
+- **Absent means unlimited**: a tenant without a `budget` field is not
+  budget-limited in this slice, and no budget ledger entry is created for it.
+- **Restart semantics**: budget counters are process-lifetime memory.
+  Consumption resets to zero on every restart while the configured limit
+  reloads from the registry. Changing a budget therefore requires editing the
+  registry and restarting; there is no budget read or write endpoint and no
+  budget environment variable.
+- **Rollback**: remove every `budget` field from the registry before starting
+  a pre-budget binary — older validators reject unknown tenant fields and fail
+  startup while a `budget` field is present.
+
 #### Bootstrap, migration, and rollback
 
 1. **In-memory mode**: existing deployments that set only `TENANT_KEYS` continue
@@ -538,6 +598,44 @@ with no eligible deployment returns 503
 `deployment_unavailable` before admission, consumes no admission permit, and
 invokes no adapter. An unknown model still returns 404 `model_not_found`.
 
+### Budget enforcement
+
+When the authenticated tenant declares a `budget` (see
+[Tenant budgets](#tenant-budgets)), the gateway reserves a conservative
+projection of the request cost from that tenant's single counter after
+authentication, authorization, validation, model resolution, eligibility, and
+credential resolution, and before the closing and admission checks:
+
+- **Projection.** Estimated input tokens are priced at the greater of the
+  input and cache-read rates, estimated output tokens at the output rate, and
+  the exact `BigInt` total rounds up once to whole micros. A projection that
+  cannot be represented safely is denied as `budget_exhausted` rather than
+  admitted with an under-estimate.
+- **Reservation.** One reservation covers the whole request: retries and
+  fallbacks reuse it, a denied request consumes no admission permit and
+  invokes no adapter, and a request that loses the closing or admission check
+  returns its reservation before the response is written.
+- **Settlement.** A completed generation settles exactly once from its
+  accounting record: a present cost consumes itself and refunds the
+  difference, a completed record with unknown cost consumes the full
+  reservation, and every other outcome — adapter failure, invalid output,
+  deadline, client disconnect, or shutdown — refunds it in full. An actual
+  cost above the reservation is recorded unclamped, so later requests are
+  denied until restart.
+- **Isolation and parity.** Scope derives only from the authenticated
+  tenant: body, header, query, path, key, and team identifiers never select a
+  counter, and a team key consumes its tenant's budget. Successful responses,
+  frames, statuses, and headers are byte-identical to a tenant without a
+  budget, and no limit, consumption, remaining amount, or currency appears on
+  the wire.
+
+Precedence on this endpoint is fixed: 401 → 403 → 400/404/413/415 → 503
+`deployment_unavailable` or `credential_unavailable` → 429 `budget_exhausted`
+→ 503 `gateway_busy`. A budget denial therefore wins over `gateway_busy`,
+while `deployment_unavailable` and `credential_unavailable` win over the
+budget because no price exists to reserve against. The response carries only
+the fixed envelope from the table below, and no budget value is logged.
+
 ### Non-streaming example
 
 ```sh
@@ -667,6 +765,7 @@ the SSE error frame after a streaming response has committed.
 | 413  | `invalid_request_error` | `request_too_large`         | Request byte limit exceeded                   |
 | 415  | `invalid_request_error` | `unsupported_media_type`    | Unsupported media, charset, encoding          |
 | 429  | `rate_limit_error`      | `upstream_rate_limited`     | Adapter reports a rate limit                  |
+| 429  | `insufficient_quota`    | `budget_exhausted`          | Tenant budget exhausted, nothing else         |
 | 500  | `server_error`          | `internal_error`            | Unexpected exception or persistence failure   |
 | 502  | `server_error`          | `upstream_error`            | Adapter reports provider failure              |
 | 502  | `server_error`          | `invalid_provider_response` | Invalid or oversized adapter output           |

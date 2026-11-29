@@ -1,4 +1,5 @@
 import { isSupportedCurrency, type TokenPrices } from "./model-deployment.js";
+import type { RequestTokenEstimate } from "./deployment-eligibility.js";
 import type { NormalizedUsage } from "./provider-contracts.js";
 
 export interface TokenCost {
@@ -68,4 +69,38 @@ export function calculateTokenCost(
     unit: "micros" as const,
     totalMicros: Number(totalMicros),
   });
+}
+
+/**
+ * Conservative projected cost for a pre-invocation budget reservation.
+ *
+ * All estimated input tokens are priced at the greater of the input and
+ * cache-read rates, so any cache mix within the estimate stays bounded, and
+ * estimated output tokens are priced at the output rate. The exact BigInt
+ * total rounds up once to whole micros. An inconsistent descriptor, a
+ * malformed estimate, or a total above `Number.MAX_SAFE_INTEGER` produces no
+ * projection, so the caller fails closed instead of under-reserving. The
+ * projection never replaces, alters, or delays post-completion pricing and is
+ * pure: no I/O, timers, workers, queues, telemetry, or retained state.
+ */
+export function calculateProjectedCost(
+  prices: TokenPrices,
+  estimate: RequestTokenEstimate,
+): number | undefined {
+  if (!isValidPrices(prices)) return undefined;
+  if (
+    !isSafeNonNegativeInteger(estimate.inputTokens) ||
+    !isSafeNonNegativeInteger(estimate.outputTokens)
+  ) {
+    return undefined;
+  }
+
+  const inputRate = BigInt(Math.max(prices.input, prices.cacheRead));
+  const numerator =
+    BigInt(estimate.inputTokens) * inputRate +
+    BigInt(estimate.outputTokens) * BigInt(prices.output);
+  const totalMicros = (numerator + CEILING_OFFSET) / MICROS_PER_MILLION_TOKENS;
+  if (totalMicros > BigInt(Number.MAX_SAFE_INTEGER)) return undefined;
+
+  return Number(totalMicros);
 }

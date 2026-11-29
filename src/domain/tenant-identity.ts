@@ -6,6 +6,7 @@ import {
 import * as fs from "node:fs/promises";
 
 import { writeJsonFileAtomic } from "./json-file-storage.js";
+import { isSupportedCurrency } from "./model-deployment.js";
 import { DomainValidationError } from "./validation.js";
 
 export const TENANT_KEYS_VARIABLE = "TENANT_KEYS";
@@ -50,8 +51,10 @@ const TENANT_KEYS = new Set([
   "roles",
   "keys",
   "teams",
+  "budget",
 ]);
 const ROLE_KEYS = new Set(["id", "enabled", "permissions"]);
+const BUDGET_KEYS = new Set(["currency", "limitMicros"]);
 const KEY_KEYS = new Set(["id", "hash", "enabled", "roles", "teamId"]);
 const TEAM_KEYS = new Set(["id", "name", "enabled"]);
 const KEY_ID_PATTERN = /^[a-z0-9-]{1,32}$/;
@@ -77,6 +80,11 @@ export interface TenantVirtualKey {
   readonly teamId?: string;
 }
 
+export interface TenantBudget {
+  readonly currency: string;
+  readonly limitMicros: number;
+}
+
 export interface TenantRecord {
   readonly id: string;
   readonly name: string;
@@ -84,6 +92,7 @@ export interface TenantRecord {
   readonly roles: readonly TenantRole[];
   readonly keys: readonly TenantVirtualKey[];
   readonly teams?: readonly TenantTeam[];
+  readonly budget?: TenantBudget;
 }
 
 export interface TenantContext {
@@ -478,6 +487,44 @@ function buildRegistrySnapshot(input: unknown): RegistrySnapshot {
       throw new DomainValidationError(tenantInvalidPaths);
     }
 
+    // An optional budget is a single finite limit: a supported ISO currency
+    // and a safe non-negative integer amount in micros, and no other fields.
+    // Diagnostics carry the field path only, never the amount or tenant id.
+    let budget: TenantBudget | undefined;
+    if (candidate.budget !== undefined) {
+      const budgetCandidate = candidate.budget;
+      const budgetInvalidPaths: string[] = [];
+      if (!isRecord(budgetCandidate)) {
+        budgetInvalidPaths.push(`${tenantPath}.budget`);
+      } else {
+        rejectUnknownKeys(
+          budgetCandidate,
+          BUDGET_KEYS,
+          `${tenantPath}.budget`,
+          budgetInvalidPaths,
+        );
+        if (!isSupportedCurrency(budgetCandidate.currency)) {
+          budgetInvalidPaths.push(`${tenantPath}.budget.currency`);
+        }
+        const limitMicros = budgetCandidate.limitMicros;
+        if (
+          typeof limitMicros !== "number" ||
+          !Number.isSafeInteger(limitMicros) ||
+          limitMicros < 0
+        ) {
+          budgetInvalidPaths.push(`${tenantPath}.budget.limitMicros`);
+        }
+      }
+      if (budgetInvalidPaths.length > 0) {
+        throw new DomainValidationError(budgetInvalidPaths);
+      }
+      const validBudget = budgetCandidate as Record<string, unknown>;
+      budget = Object.freeze({
+        currency: validBudget.currency as string,
+        limitMicros: validBudget.limitMicros as number,
+      });
+    }
+
     const tenantId = candidate.id as string;
     if (tenantIds.has(tenantId)) {
       throw new DomainValidationError([`${tenantPath}.id`]);
@@ -713,6 +760,7 @@ function buildRegistrySnapshot(input: unknown): RegistrySnapshot {
         roles: Object.freeze(roles),
         keys: Object.freeze(keys),
         teams: Object.freeze(teams),
+        ...(budget !== undefined ? { budget } : {}),
       }),
     );
   });

@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -722,6 +723,191 @@ describe("createTenantRegistry", () => {
           ],
         },
       ],
+    });
+  });
+});
+
+describe("tenant budget registry validation", () => {
+  function documentWithBudget(budgetValue: unknown): unknown {
+    const document = tenantDocument() as {
+      tenants: Array<Record<string, unknown>>;
+    };
+    const tenant = document.tenants[0];
+    tenant.budget = budgetValue;
+    return document;
+  }
+
+  test("accepts a valid budget, freezes it, and leaves it absent when omitted", () => {
+    const budgeted = createTenantRegistry(
+      documentWithBudget({ currency: "USD", limitMicros: 5_000_000 }),
+    );
+
+    expect(budgeted.tenants[0]?.budget).toEqual({
+      currency: "USD",
+      limitMicros: 5_000_000,
+    });
+    expect(Object.isFrozen(budgeted.tenants[0]?.budget)).toBe(true);
+
+    const plain = createTenantRegistry(tenantDocument());
+    expect(plain.tenants[0]?.budget).toBeUndefined();
+    expect(Object.hasOwn(plain.tenants[0] as object, "budget")).toBe(false);
+  });
+
+  test.each([
+    ["a non-object budget", "5000000", ["registry.tenants[0].budget"]],
+    ["a null budget", null, ["registry.tenants[0].budget"]],
+    [
+      "an array budget",
+      [{ currency: "USD", limitMicros: 1 }],
+      ["registry.tenants[0].budget"],
+    ],
+    [
+      "an unsupported currency",
+      { currency: "usd", limitMicros: 1 },
+      ["registry.tenants[0].budget.currency"],
+    ],
+    [
+      "a non-string currency",
+      { currency: 42, limitMicros: 1 },
+      ["registry.tenants[0].budget.currency"],
+    ],
+    [
+      "a missing currency",
+      { limitMicros: 1 },
+      ["registry.tenants[0].budget.currency"],
+    ],
+    [
+      "a negative limit",
+      { currency: "USD", limitMicros: -1 },
+      ["registry.tenants[0].budget.limitMicros"],
+    ],
+    [
+      "a fractional limit",
+      { currency: "USD", limitMicros: 1.5 },
+      ["registry.tenants[0].budget.limitMicros"],
+    ],
+    [
+      "an unsafe limit",
+      { currency: "USD", limitMicros: 9_007_199_254_740_992 },
+      ["registry.tenants[0].budget.limitMicros"],
+    ],
+    [
+      "a missing limit",
+      { currency: "USD" },
+      ["registry.tenants[0].budget.limitMicros"],
+    ],
+    [
+      "a non-numeric limit",
+      { currency: "USD", limitMicros: "100" },
+      ["registry.tenants[0].budget.limitMicros"],
+    ],
+    [
+      "an unknown budget field",
+      { currency: "USD", limitMicros: 1, reset: "daily" },
+      ["registry.tenants[0].budget.reset"],
+    ],
+  ])("rejects %s with its value-free field path", (_name, budget, paths) => {
+    expectInvalid(documentWithBudget(budget), paths);
+  });
+
+  test("budget diagnostics omit the amount and the tenant identifier", () => {
+    try {
+      loadTenantRegistry(
+        JSON.stringify(
+          documentWithBudget({ currency: "USD", limitMicros: -1 }),
+        ),
+      );
+      throw new Error("Expected the registry to be rejected");
+    } catch (error) {
+      expect(error).toBeInstanceOf(TenantRegistryConfigError);
+      const message = (error as TenantRegistryConfigError).message;
+      expect(message).toBe(
+        "Invalid runtime configuration: TENANT_KEYS (registry.tenants[0].budget.limitMicros)",
+      );
+      expect(message).not.toContain("acme");
+      expect(message).not.toContain("-1");
+    }
+  });
+
+  test("a budget with a zero limit is accepted", () => {
+    const registry = createTenantRegistry(
+      documentWithBudget({ currency: "EUR", limitMicros: 0 }),
+    );
+
+    expect(registry.tenants[0]?.budget).toEqual({
+      currency: "EUR",
+      limitMicros: 0,
+    });
+  });
+
+  test("the documented budget registry example loads", () => {
+    const readme = readFileSync(
+      new URL("../README.md", import.meta.url),
+      "utf8",
+    );
+    const section = readme.slice(readme.indexOf("#### Tenant budgets"));
+    const start = section.indexOf("```json");
+    expect(start).toBeGreaterThanOrEqual(0);
+    const end = section.indexOf("```", start + "```json".length);
+    expect(end).toBeGreaterThan(start);
+
+    const registry = loadTenantRegistry(section.slice(start + 7, end));
+
+    expect(registry.tenants[0]?.budget).toEqual({
+      currency: "USD",
+      limitMicros: 5_000_000,
+    });
+    expect(registry.tenants[0]?.id).toBe("local");
+    expect(registry.tenants[0]?.keys).toHaveLength(1);
+    expect(
+      registry.authorize(
+        { tenantId: "local", keyId: "key-0123456789abcdef" },
+        PERMISSION_CHAT_COMPLETIONS_CREATE,
+      ),
+    ).toEqual({ allowed: true, reason: "allowed" });
+  });
+
+  test("preserves the budget across key lifecycle rewrites", async () => {
+    const document = tenantDocument() as {
+      tenants: Array<Record<string, unknown>>;
+    };
+    const tenant = document.tenants[0];
+    tenant.budget = { currency: "USD", limitMicros: 7_000 };
+    const persistedSnapshots: Array<readonly TenantRecord[]> = [];
+    const registry = createTenantRegistry(document, {
+      persist: async (tenants) => {
+        persistedSnapshots.push(tenants);
+      },
+    });
+
+    const created = await registry.createKey({
+      tenantId: "acme",
+      roles: ["chat-user"],
+    });
+    await registry.rotateKey({ tenantId: "acme", keyId: created.id });
+    await registry.revokeKey({ tenantId: "acme", keyId: created.id });
+
+    expect(registry.tenants[0]?.budget).toEqual({
+      currency: "USD",
+      limitMicros: 7_000,
+    });
+    expect(persistedSnapshots).toHaveLength(3);
+    for (const snapshot of persistedSnapshots) {
+      expect(snapshot.find((tenant) => tenant.id === "acme")?.budget).toEqual({
+        currency: "USD",
+        limitMicros: 7_000,
+      });
+    }
+
+    // A rewrite round-trips through the persisted JSON unchanged.
+    const reloaded = createTenantRegistry(
+      JSON.parse(
+        JSON.stringify({ tenants: persistedSnapshots.at(-1) }),
+      ) as unknown,
+    );
+    expect(reloaded.tenants[0]?.budget).toEqual({
+      currency: "USD",
+      limitMicros: 7_000,
     });
   });
 });

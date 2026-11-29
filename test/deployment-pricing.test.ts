@@ -2,9 +2,14 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 
 import {
+  calculateProjectedCost,
   calculateTokenCost,
   type TokenCost,
 } from "../src/domain/deployment-pricing.js";
+import {
+  estimateRequestTokens,
+  type RequestTokenEstimate,
+} from "../src/domain/deployment-eligibility.js";
 import {
   createModelDeployment,
   type ModelDeployment,
@@ -12,6 +17,7 @@ import {
 } from "../src/domain/model-deployment.js";
 import type { ProviderAdapter } from "../src/domain/provider-adapter.js";
 import {
+  createGenerationRequest,
   createGenerationResponse,
   createStreamEvent,
   NormalizedProviderError,
@@ -212,6 +218,169 @@ describe("integer-safe computation and bounds", () => {
     expect(
       costOf(prices(), usage(overrides as Partial<NormalizedUsage>)),
     ).toBeUndefined();
+  });
+});
+
+describe("conservative projected cost", () => {
+  function estimateOf(
+    overrides: Partial<RequestTokenEstimate> = {},
+  ): RequestTokenEstimate {
+    return Object.freeze({
+      inputTokens: 1_000,
+      outputTokens: 100,
+      cacheReadTokens: 0,
+      ...overrides,
+    }) as RequestTokenEstimate;
+  }
+
+  test("prices estimated input at the greater of the input and cache-read rates", () => {
+    expect(
+      calculateProjectedCost(
+        prices({ input: 100_000, cacheRead: 900_000 }),
+        estimateOf({ inputTokens: 1_000, outputTokens: 0 }),
+      ),
+    ).toBe(900);
+
+    expect(
+      calculateProjectedCost(
+        prices({ input: 900_000, cacheRead: 100_000 }),
+        estimateOf({ inputTokens: 1_000, outputTokens: 0 }),
+      ),
+    ).toBe(900);
+  });
+
+  test("ignores cache-read tokens in the estimate and prices every input token at the input-side maximum", () => {
+    expect(
+      calculateProjectedCost(
+        prices(),
+        estimateOf({
+          inputTokens: 1_000,
+          cacheReadTokens: 1_000,
+          outputTokens: 0,
+        }),
+      ),
+    ).toBe(1_000);
+  });
+
+  test("prices estimated output at the output rate", () => {
+    expect(
+      calculateProjectedCost(
+        prices({ input: 0, cacheRead: 0, output: 2_000_000 }),
+        estimateOf({ inputTokens: 0, outputTokens: 100 }),
+      ),
+    ).toBe(200);
+  });
+
+  test("reserves the omitted output limit of 8192 tokens", () => {
+    const estimate = estimateRequestTokens(
+      createGenerationRequest({
+        messages: [{ role: "user", content: "Hello" }],
+      }),
+    );
+
+    expect(estimate.outputTokens).toBe(8_192);
+    expect(
+      calculateProjectedCost(
+        prices({ input: 0, cacheRead: 0, output: 1_000_000 }),
+        estimate,
+      ),
+    ).toBe(8_192);
+  });
+
+  test("projects zero when every rate is zero", () => {
+    expect(
+      calculateProjectedCost(
+        prices({ input: 0, output: 0, cacheRead: 0 }),
+        estimateOf(),
+      ),
+    ).toBe(0);
+  });
+
+  test("projects zero for a zero-token estimate at any rate", () => {
+    expect(
+      calculateProjectedCost(
+        prices(),
+        estimateOf({ inputTokens: 0, outputTokens: 0 }),
+      ),
+    ).toBe(0);
+  });
+
+  test("rounds fractional micros up once across both legs", () => {
+    expect(
+      calculateProjectedCost(
+        prices({ input: 1_500_000, cacheRead: 0, output: 3_000_000 }),
+        estimateOf({ inputTokens: 1, outputTokens: 1 }),
+      ),
+    ).toBe(5);
+  });
+
+  test("rounds a sub-micro projection up to one micro", () => {
+    expect(
+      calculateProjectedCost(
+        prices({ input: 1, cacheRead: 0, output: 0 }),
+        estimateOf({ inputTokens: 1, outputTokens: 0 }),
+      ),
+    ).toBe(1);
+  });
+
+  test("produces no projection above the safe integer range", () => {
+    expect(
+      calculateProjectedCost(
+        prices({ input: Number.MAX_SAFE_INTEGER, output: 0, cacheRead: 0 }),
+        estimateOf({ inputTokens: Number.MAX_SAFE_INTEGER, outputTokens: 0 }),
+      ),
+    ).toBeUndefined();
+
+    expect(
+      calculateProjectedCost(
+        prices({ input: Number.MAX_SAFE_INTEGER, output: 0, cacheRead: 0 }),
+        estimateOf({ inputTokens: 2_000_000, outputTokens: 0 }),
+      ),
+    ).toBeUndefined();
+  });
+
+  test.each([
+    ["negative input", { inputTokens: -1 }],
+    ["fractional input", { inputTokens: 0.5 }],
+    ["unsafe output", { outputTokens: Number.MAX_SAFE_INTEGER + 1 }],
+    ["negative output", { outputTokens: -1 }],
+    ["a missing token count", { inputTokens: undefined }],
+  ])("produces no projection for %s", (_label, overrides) => {
+    expect(
+      calculateProjectedCost(
+        prices(),
+        estimateOf(overrides as Partial<RequestTokenEstimate>),
+      ),
+    ).toBeUndefined();
+  });
+
+  test.each([
+    ["missing prices", undefined],
+    ["null prices", null],
+    ["array prices", []],
+    ["an unsupported currency", { currency: "FOO" }],
+    ["a negative rate", { input: -1 }],
+  ])("produces no projection for %s", (_label, malformed) => {
+    expect(
+      calculateProjectedCost(malformed as unknown as TokenPrices, estimateOf()),
+    ).toBeUndefined();
+  });
+
+  test("is pure: repeated calls agree and leave both inputs untouched", () => {
+    const priceInput = prices();
+    const estimate = estimateOf();
+    const priceSnapshot = { ...priceInput };
+    const estimateSnapshot = { ...estimate };
+
+    const first = calculateProjectedCost(priceInput, estimate);
+    const second = calculateProjectedCost(priceInput, estimate);
+
+    expect(first).toBe(1_200);
+    expect(first).toBe(second);
+    expect(priceInput).toEqual(priceSnapshot);
+    expect(estimate).toEqual(estimateSnapshot);
+    expect(Object.isFrozen(priceInput)).toBe(true);
+    expect(Object.isFrozen(estimate)).toBe(true);
   });
 });
 

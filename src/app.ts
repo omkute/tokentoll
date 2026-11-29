@@ -4,7 +4,13 @@ import { createDeploymentRouter } from "./domain/deployment-eligibility.js";
 import type { ModelDeployment } from "./domain/model-deployment.js";
 import type { ProviderAdapter } from "./domain/provider-adapter.js";
 import type { ProviderCredentialStore } from "./domain/provider-credentials.js";
-import type { TenantRegistry } from "./domain/tenant-identity.js";
+import {
+  TENANT_KEYS_VARIABLE,
+  TenantRegistryConfigError,
+  type TenantRecord,
+  type TenantRegistry,
+  type TenantRegistrySourceVariable,
+} from "./domain/tenant-identity.js";
 import type { TokenAccountingRecord } from "./domain/token-accounting.js";
 import {
   createCircuitRegistry,
@@ -24,6 +30,7 @@ declare module "fastify" {
 
 export interface CreateAppOptions {
   readonly tenantRegistry: TenantRegistry;
+  readonly tenantRegistrySource?: TenantRegistrySourceVariable;
   readonly adapter?: ProviderAdapter;
   readonly deployments?: readonly ModelDeployment[];
   readonly adapters?: ReadonlyMap<string, ProviderAdapter>;
@@ -31,6 +38,31 @@ export interface CreateAppOptions {
   readonly requestTimeoutMs?: number;
   readonly resilience?: ResilienceConfig;
   readonly circuitRegistry?: CircuitRegistry;
+}
+
+/**
+ * A budget is a single integer limit, so its currency must equal the one
+ * currency of the deployment catalog. Runs while the app is constructed —
+ * before any HTTP listener opens — and reports only field paths, never the
+ * currency value, the amount, or the tenant identifier.
+ */
+function assertBudgetCurrencyMatchesCatalog(
+  tenants: readonly TenantRecord[],
+  catalogCurrency: string,
+  variable: TenantRegistrySourceVariable,
+): void {
+  const invalidPaths: string[] = [];
+  tenants.forEach((tenant, index) => {
+    if (
+      tenant.budget !== undefined &&
+      tenant.budget.currency !== catalogCurrency
+    ) {
+      invalidPaths.push(`registry.tenants[${index}].budget.currency`);
+    }
+  });
+  if (invalidPaths.length > 0) {
+    throw new TenantRegistryConfigError(invalidPaths, variable);
+  }
 }
 
 export function createApp(options: CreateAppOptions): FastifyInstance {
@@ -48,16 +80,22 @@ export function createApp(options: CreateAppOptions): FastifyInstance {
   const resilience = options.resilience ?? DEFAULT_RESILIENCE_CONFIG;
   const circuitRegistry =
     options.circuitRegistry ?? createCircuitRegistry(resilience);
-  const router = createDeploymentRouter(
-    createDeploymentCatalog({
-      deployments: options.deployments ?? [mock.deployment],
-      adapters,
-      ...(options.credentialStore !== undefined
-        ? { credentials: options.credentialStore }
-        : {}),
-    }),
-    circuitRegistry,
-  );
+  const catalog = createDeploymentCatalog({
+    deployments: options.deployments ?? [mock.deployment],
+    adapters,
+    ...(options.credentialStore !== undefined
+      ? { credentials: options.credentialStore }
+      : {}),
+  });
+  const catalogCurrency = catalog.deployments[0]?.prices.currency;
+  if (catalogCurrency !== undefined) {
+    assertBudgetCurrencyMatchesCatalog(
+      options.tenantRegistry.tenants,
+      catalogCurrency,
+      options.tenantRegistrySource ?? TENANT_KEYS_VARIABLE,
+    );
+  }
+  const router = createDeploymentRouter(catalog, circuitRegistry);
 
   app.get("/health", () => ({ status: "ok" as const }));
   registerChatCompletions(

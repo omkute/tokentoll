@@ -36,6 +36,7 @@ const ERRORS = {
     "rate_limit_error",
     "Upstream rate limit exceeded.",
   ],
+  budget_exhausted: [429, "insufficient_quota", "Tenant budget exhausted."],
   upstream_unavailable: [503, "server_error", "Upstream unavailable."],
   credential_unavailable: [
     503,

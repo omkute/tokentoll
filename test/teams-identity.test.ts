@@ -4,6 +4,7 @@ import {
   createTenantRegistry,
   hashVirtualKeySecret,
   type TenantContext,
+  type TenantRecord,
 } from "../src/domain/tenant-identity.js";
 import { DomainValidationError } from "../src/domain/validation.js";
 
@@ -283,5 +284,60 @@ describe("trusted team identity", () => {
     ) as TenantContext;
     expect(ctx.teamId).toBe("team-a");
     expect(ctx.tenantId).toBe("acme");
+  });
+});
+
+describe("budget preservation across team mutations", () => {
+  const BUDGET = { currency: "USD", limitMicros: 12_345 };
+
+  test("a team mutation rewrite preserves the tenant budget", async () => {
+    const doc = baseDoc();
+    (doc.tenants[0] as Record<string, unknown>).budget = BUDGET;
+    const persistedSnapshots: Array<readonly TenantRecord[]> = [];
+    const registry = createTenantRegistry(doc, {
+      persist: async (tenants) => {
+        persistedSnapshots.push(tenants);
+      },
+    });
+
+    await registry.createTeam({
+      tenantId: "acme",
+      id: "team-b",
+      name: "Team B",
+    });
+    await registry.updateTeam({
+      tenantId: "acme",
+      teamId: "team-a",
+      name: "Team A renamed",
+    });
+    await registry.assignKeyTeam({
+      tenantId: "acme",
+      keyId: "key-01",
+      teamId: "team-b",
+    });
+    await registry.deleteTeam({ tenantId: "acme", teamId: "team-a" });
+
+    expect(registry.tenants[0]?.budget).toEqual(BUDGET);
+    expect(persistedSnapshots).toHaveLength(4);
+    for (const snapshot of persistedSnapshots) {
+      expect(snapshot.find((tenant) => tenant.id === "acme")?.budget).toEqual(
+        BUDGET,
+      );
+    }
+  });
+
+  test("a tenant without a budget keeps none after a team mutation", async () => {
+    const registry = createTenantRegistry(baseDoc(), {
+      persist: async () => undefined,
+    });
+
+    await registry.createTeam({
+      tenantId: "acme",
+      id: "team-b",
+      name: "Team B",
+    });
+
+    expect(registry.tenants[0]?.budget).toBeUndefined();
+    expect(Object.hasOwn(registry.tenants[0] as object, "budget")).toBe(false);
   });
 });

@@ -52,6 +52,7 @@ const cases = [
     "rate_limit_error",
     "Upstream rate limit exceeded.",
   ],
+  ["budget_exhausted", 429, "insufficient_quota", "Tenant budget exhausted."],
   ["upstream_unavailable", 503, "server_error", "Upstream unavailable."],
   [
     "credential_unavailable",
@@ -152,4 +153,30 @@ test("credential resolution failures normalize to the fixed 503 envelope", () =>
       code: "credential_unavailable",
     },
   });
+});
+
+test("budget_exhausted carries the fixed envelope and no budget detail", () => {
+  const error = new ProxyError("budget_exhausted");
+
+  expect(error.statusCode).toBe(429);
+  expect(error.body).toEqual({
+    error: {
+      message: "Tenant budget exhausted.",
+      type: "insufficient_quota",
+      param: null,
+      code: "budget_exhausted",
+    },
+  });
+
+  // No amount, currency, or unit ever appears in the envelope, and the
+  // classification sits between the upstream 429 and the gateway 503 so the
+  // endpoint's precedence can be asserted behaviorally.
+  const wire = JSON.stringify(error.body);
+  expect(wire).not.toMatch(/\d/);
+  expect(wire).not.toContain("USD");
+  expect(wire).not.toContain("micros");
+  expect(error.statusCode).toBe(
+    new ProxyError("upstream_rate_limited").statusCode,
+  );
+  expect(new ProxyError("gateway_busy").statusCode).toBe(503);
 });

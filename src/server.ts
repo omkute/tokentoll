@@ -8,6 +8,8 @@ import {
 } from "./config.js";
 import {
   initializeTenantRegistry,
+  TENANT_KEYS_FILE_VARIABLE,
+  TENANT_KEYS_VARIABLE,
   TenantRegistryConfigError,
 } from "./domain/tenant-identity.js";
 import {
@@ -128,6 +130,10 @@ export async function startServer(
   const app = createApp({
     requestTimeoutMs: config.requestTimeoutMs,
     tenantRegistry,
+    tenantRegistrySource:
+      config.tenantKeysFile !== undefined
+        ? TENANT_KEYS_FILE_VARIABLE
+        : TENANT_KEYS_VARIABLE,
     ...(credentialStore !== undefined ? { credentialStore } : {}),
     resilience: config.resilience,
   });

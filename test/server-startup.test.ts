@@ -3,7 +3,7 @@ import { spawn } from "node:child_process";
 import { createServer, type Server } from "node:http";
 import { createServer as createTcpServer } from "node:net";
 import { fileURLToPath } from "node:url";
-import { TEST_TENANT_KEYS } from "./tenant-fixtures.js";
+import { TEST_TENANT_ID, TEST_TENANT_KEYS } from "./tenant-fixtures.js";
 
 const serverArtifact = fileURLToPath(
   new URL("../dist/server.js", import.meta.url),
@@ -233,6 +233,55 @@ test("unwritable TENANT_KEYS_FILE path fails safely without disclosing the file 
   );
   expect(result.stderr).not.toContain("nonexistent-dir-sentinel-98765");
   expect(result.stderr).not.toContain("tenant-keys.json");
+  await expect(fetch(`http://127.0.0.1:${port}/health`)).rejects.toThrow();
+});
+
+test("a budget currency mismatch fails safely before opening a listener", async () => {
+  const port = await unusedPort();
+  const document = JSON.parse(TEST_TENANT_KEYS) as {
+    tenants: Array<Record<string, unknown>>;
+  };
+  document.tenants[0].budget = { currency: "EUR", limitMicros: 5_000_000 };
+  const result = await runProductionServer({
+    HOST: "127.0.0.1",
+    PORT: String(port),
+    SHUTDOWN_GRACE_MS: "100",
+    TENANT_KEYS: JSON.stringify(document),
+  });
+
+  expect(result.code).toBe(1);
+  expect(result.signal).toBeNull();
+  expect(result.stdout).toBe("");
+  expect(result.stderr.trim()).toBe(
+    "Invalid runtime configuration: TENANT_KEYS (registry.tenants[0].budget.currency)",
+  );
+  expect(result.stderr).not.toContain("EUR");
+  expect(result.stderr).not.toContain("5000000");
+  expect(result.stderr).not.toContain(TEST_TENANT_ID);
+  await expect(fetch(`http://127.0.0.1:${port}/health`)).rejects.toThrow();
+});
+
+test("an invalid tenant budget fails safely before opening a listener", async () => {
+  const port = await unusedPort();
+  const document = JSON.parse(TEST_TENANT_KEYS) as {
+    tenants: Array<Record<string, unknown>>;
+  };
+  document.tenants[0].budget = { currency: "USD", limitMicros: -1 };
+  const result = await runProductionServer({
+    HOST: "127.0.0.1",
+    PORT: String(port),
+    SHUTDOWN_GRACE_MS: "100",
+    TENANT_KEYS: JSON.stringify(document),
+  });
+
+  expect(result.code).toBe(1);
+  expect(result.signal).toBeNull();
+  expect(result.stdout).toBe("");
+  expect(result.stderr.trim()).toBe(
+    "Invalid runtime configuration: TENANT_KEYS (registry.tenants[0].budget.limitMicros)",
+  );
+  expect(result.stderr).not.toContain("-1");
+  expect(result.stderr).not.toContain(TEST_TENANT_ID);
   await expect(fetch(`http://127.0.0.1:${port}/health`)).rejects.toThrow();
 });
 

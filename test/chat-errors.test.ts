@@ -1,14 +1,29 @@
 import { expect, spyOn, test } from "bun:test";
 import {
+  createApp as createRawApp,
+  type CreateAppOptions,
+} from "../src/app.js";
+import {
   createGenerationResponse,
   NormalizedProviderError,
   type NormalizedGenerationResponse,
 } from "../src/domain/provider-contracts.js";
+import { createModelDeployment } from "../src/domain/model-deployment.js";
+import {
+  loadTenantRegistry,
+  PERMISSION_CHAT_COMPLETIONS_CREATE,
+} from "../src/domain/tenant-identity.js";
 import { ProxyError } from "../src/http/proxy-errors.js";
 import input from "./fixtures/chat-completions/default-request.json";
 import errors from "./fixtures/chat-completions/adapter-errors.json";
 import variants from "./fixtures/chat-completions/response-variants.json";
-import { authHeaders, createTestApp as createApp } from "./tenant-fixtures.js";
+import {
+  authHeaders,
+  createTestApp as createApp,
+  TEST_KEY_HASH,
+  TEST_KEY_ID,
+  TEST_ROLE_ID,
+} from "./tenant-fixtures.js";
 
 test.each(errors)(
   "HTTP mapping for $category ignores diagnostic text and retryability",
@@ -229,5 +244,112 @@ test("sensitive request, response, headers and exception data never enter logs",
     stdout.mockRestore();
     stderr.mockRestore();
     consoles.forEach((log) => log.mockRestore());
+  }
+});
+
+/** A registry with a single budgeted tenant whose limit is already spent. */
+function createBudgetedApp(
+  options: Omit<CreateAppOptions, "tenantRegistry" | "deployments"> = {},
+) {
+  const tenantRegistry = loadTenantRegistry(
+    JSON.stringify({
+      tenants: [
+        {
+          id: "budget-tenant",
+          name: "Budget Tenant",
+          enabled: true,
+          roles: [
+            {
+              id: TEST_ROLE_ID,
+              enabled: true,
+              permissions: [PERMISSION_CHAT_COMPLETIONS_CREATE],
+            },
+          ],
+          keys: [
+            {
+              id: TEST_KEY_ID,
+              hash: TEST_KEY_HASH,
+              enabled: true,
+              roles: [TEST_ROLE_ID],
+            },
+          ],
+          budget: { currency: "USD", limitMicros: 0 },
+        },
+      ],
+    }),
+  );
+  return createRawApp({
+    ...options,
+    tenantRegistry,
+    deployments: [
+      createModelDeployment({
+        deploymentId: "budget-mock",
+        adapterId: "mock",
+        providerModelId: "budget-mock-model",
+        capabilities: ["generation", "streaming"],
+        contextWindowTokens: 131_072,
+        prices: {
+          currency: "USD",
+          unit: "micros_per_million_tokens",
+          input: 1_000_000,
+          output: 1_000_000,
+          cacheRead: 0,
+        },
+        enabled: true,
+      }),
+    ],
+  });
+}
+
+test("budget denial returns the exact fixed envelope with no budget detail", async () => {
+  let calls = 0;
+  const app = createBudgetedApp({
+    adapter: {
+      async generate() {
+        calls++;
+        return createGenerationResponse({
+          content: "ok",
+          finishReason: "stop",
+          usage: { inputTokens: 1, outputTokens: 1, cacheReadTokens: 0 },
+        });
+      },
+    },
+  });
+  try {
+    const response = await app.inject({
+      method: "POST",
+      url: "/v1/chat/completions",
+      headers: authHeaders({ "content-type": "application/json" }),
+      payload: input,
+    });
+
+    expect(response.statusCode).toBe(429);
+    expect(response.json()).toEqual({
+      error: {
+        message: "Tenant budget exhausted.",
+        type: "insufficient_quota",
+        param: null,
+        code: "budget_exhausted",
+      },
+    });
+    expect(response.headers["retry-after"]).toBeUndefined();
+    expect(calls).toBe(0);
+
+    // The body carries no digits at all, and no amount, currency, tenant,
+    // key, team, or deployment identifier reaches the wire.
+    expect(response.body).not.toMatch(/\d/);
+    const wire = response.body + JSON.stringify(response.headers);
+    for (const detail of [
+      "USD",
+      "micros",
+      "budget-tenant",
+      TEST_KEY_ID,
+      "limitMicros",
+      "budget-mock",
+    ]) {
+      expect(wire).not.toContain(detail);
+    }
+  } finally {
+    await app.close();
   }
 });
