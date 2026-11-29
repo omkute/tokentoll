@@ -72,7 +72,7 @@ test.each(["success", "rejection", "invalid_output", "serialization_failure"])(
         first.reject(
           NormalizedProviderError.create({
             category: "provider_error",
-            retryable: true,
+            retryable: false,
             message: "SECRET",
           }),
         );

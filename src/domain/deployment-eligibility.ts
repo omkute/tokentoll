@@ -1,4 +1,5 @@
 import type { DeploymentCatalog } from "./deployment-catalog.js";
+import type { CircuitState } from "./circuit-registry.js";
 import type {
   ModelCapability,
   ModelDeployment,
@@ -68,6 +69,7 @@ export interface DeploymentRequirements {
   readonly capabilities: readonly ModelCapability[];
   readonly contextTokens: number;
   readonly request: NormalizedGenerationRequest;
+  readonly excludedDeploymentIds?: readonly string[];
 }
 
 export interface SelectedDeployment {
@@ -76,7 +78,10 @@ export interface SelectedDeployment {
 }
 
 export interface DeploymentRouter {
-  select(requirements: DeploymentRequirements): SelectedDeployment | undefined;
+  select(
+    requirements: DeploymentRequirements,
+    excludedDeploymentIds?: readonly string[],
+  ): SelectedDeployment | undefined;
 }
 
 function supportsOperation(
@@ -88,12 +93,108 @@ function supportsOperation(
     : typeof adapter.stream === "function";
 }
 
+function resolveCircuitState(
+  circuits: unknown,
+  deploymentId: string,
+): CircuitState {
+  if (circuits === null || circuits === undefined) return "closed";
+  if (typeof circuits === "function") {
+    try {
+      const result = (circuits as (id: string) => unknown)(deploymentId);
+      if (result === "open") return "open";
+      if (result === "half-open") return "half-open";
+      if (result === "closed") return "closed";
+      if (result === true) return "open";
+    } catch {
+      return "closed";
+    }
+    return "closed";
+  }
+  const record = circuits as Record<string, unknown>;
+  if (typeof record.get === "function") {
+    try {
+      const breaker = (record.get as (id: string) => unknown)(deploymentId);
+      if (breaker !== null && typeof breaker === "object") {
+        const breakerRecord = breaker as Record<string, unknown>;
+        if (typeof breakerRecord.state === "string") {
+          if (breakerRecord.state === "open") return "open";
+          if (breakerRecord.state === "half-open") return "half-open";
+          if (breakerRecord.state === "closed") return "closed";
+        }
+        if (typeof breakerRecord.isOpen === "function") {
+          return (breakerRecord.isOpen as () => boolean)() ? "open" : "closed";
+        }
+      }
+    } catch {
+      return "closed";
+    }
+  }
+  if (typeof record.state === "function") {
+    try {
+      const result = (record.state as (id: string) => unknown)(deploymentId);
+      if (result === "open") return "open";
+      if (result === "half-open") return "half-open";
+      if (result === "closed") return "closed";
+    } catch {
+      return "closed";
+    }
+  }
+  if (typeof record.isOpen === "function") {
+    try {
+      return (record.isOpen as (id: string) => boolean)(deploymentId)
+        ? "open"
+        : "closed";
+    } catch {
+      return "closed";
+    }
+  }
+  return "closed";
+}
+
+function hasProbeSlot(circuits: unknown, deploymentId: string): boolean {
+  if (circuits === null || circuits === undefined) return true;
+  const record = circuits as Record<string, unknown>;
+  if (typeof record.get === "function") {
+    try {
+      const breaker = (record.get as (id: string) => unknown)(deploymentId);
+      if (breaker !== null && typeof breaker === "object") {
+        const breakerRecord = breaker as Record<string, unknown>;
+        if (typeof breakerRecord.hasProbeSlot === "function") {
+          return !!(breakerRecord.hasProbeSlot as () => boolean)();
+        }
+        if (typeof breakerRecord.canExecute === "function") {
+          // Non-mutating check is unavailable; assume slot exists.
+          return true;
+        }
+      }
+    } catch {
+      return true;
+    }
+  }
+  if (typeof record.hasProbeSlot === "function") {
+    try {
+      return !!(record.hasProbeSlot as (id: string) => boolean)(deploymentId);
+    } catch {
+      return true;
+    }
+  }
+  return true;
+}
+
 export function createDeploymentRouter(
   catalog: DeploymentCatalog,
+  circuits?: unknown,
 ): DeploymentRouter {
   return Object.freeze<DeploymentRouter>({
-    select(requirements: DeploymentRequirements) {
+    select(
+      requirements: DeploymentRequirements,
+      excludedDeploymentIds?: readonly string[],
+    ) {
       const tokens = estimateRequestTokens(requirements.request);
+      const excluded = new Set<string>([
+        ...(excludedDeploymentIds ?? []),
+        ...(requirements.excludedDeploymentIds ?? []),
+      ]);
       let best:
         | {
             deployment: ModelDeployment;
@@ -104,6 +205,7 @@ export function createDeploymentRouter(
         | undefined;
 
       catalog.deployments.forEach((deployment, index) => {
+        if (excluded.has(deployment.deploymentId)) return;
         if (!deployment.enabled) return;
         if (deployment.contextWindowTokens < requirements.contextTokens) return;
         if (
@@ -124,10 +226,21 @@ export function createDeploymentRouter(
           return;
         }
 
-        // Health, availability, and circuit state are unimplemented in this
-        // slice and default to available, healthy, and closed. No eligible
-        // deployment is excluded by those signals and no resilience behavior
-        // is invoked.
+        // Health and availability remain neutral defaults. Circuit state is
+        // real in this slice: open circuits are ineligible, and half-open
+        // deployments require an available probe slot.
+        const circuitState = resolveCircuitState(
+          circuits,
+          deployment.deploymentId,
+        );
+        if (circuitState === "open") return;
+        if (
+          circuitState === "half-open" &&
+          !hasProbeSlot(circuits, deployment.deploymentId)
+        ) {
+          return;
+        }
+
         const cost = estimateRequestCost(deployment.prices, tokens);
 
         if (best === undefined || cost < best.cost) {

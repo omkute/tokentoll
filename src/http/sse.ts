@@ -252,7 +252,7 @@ export async function streamChatCompletion(
   control: StreamControl,
   includeUsage: boolean,
   model: string,
-): Promise<void> {
+): Promise<boolean> {
   const iterator = events[Symbol.asyncIterator]();
   const validator = createStreamSequenceValidator();
   const writer = createSseWriter(reply, control.signal);
@@ -318,7 +318,7 @@ export async function streamChatCompletion(
   try {
     for (;;) {
       const outcome = await pull();
-      if (outcome.kind === "client") return; // quiet end, no frame
+      if (outcome.kind === "client") return true; // quiet end, no frame
       if (outcome.kind === "timeout" || outcome.kind === "shutdown")
         throw abortFailure(outcome.kind);
       if (outcome.kind === "error") throw outcome.error;
@@ -334,7 +334,7 @@ export async function streamChatCompletion(
           await writer.write(chunks.usageChunk(usage));
         }
         await writer.writeDone();
-        return;
+        return true;
       }
       if (event.type === "content_delta") {
         const deltaBytes = Buffer.byteLength(event.delta, "utf8");
@@ -351,6 +351,7 @@ export async function streamChatCompletion(
     const failure = mapStreamFailure(error);
     if (!writer.committed) throw failure;
     await writer.writeError(failure);
+    return false;
   } finally {
     finished = true;
     reply.raw.off("close", onConnectionClosed);

@@ -129,6 +129,7 @@ export async function startServer(
     requestTimeoutMs: config.requestTimeoutMs,
     tenantRegistry,
     ...(credentialStore !== undefined ? { credentialStore } : {}),
+    resilience: config.resilience,
   });
 
   try {

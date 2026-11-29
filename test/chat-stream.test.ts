@@ -2,6 +2,7 @@ import { expect, spyOn, test } from "bun:test";
 import { request as httpRequest } from "node:http";
 import { connect } from "node:net";
 import { createMockProvider } from "../src/adapters/mock-provider.js";
+import { createModelDeployment } from "../src/domain/model-deployment.js";
 import type { ProviderAdapter } from "../src/domain/provider-adapter.js";
 import {
   createGenerationResponse,
@@ -1391,4 +1392,122 @@ test("closing one application leaves another application's stream untouched", as
     await nextTickTurn();
   }
   expect(unhandled).toEqual([]);
+});
+
+test("streaming and non-streaming requests select the same lowest-cost deployment", async () => {
+  const selected: string[] = [];
+  const inner = createMockProvider({
+    outcome: "success",
+    response: { content: "Mock response.", finishReason: "stop", usage },
+  });
+  const streamOperation = inner.stream?.bind(inner);
+  if (streamOperation === undefined)
+    throw new Error("mock provider must stream");
+  const adapter: ProviderAdapter = {
+    async generate(invocation) {
+      selected.push(invocation.deployment.deploymentId);
+      return inner.generate(invocation);
+    },
+    async *stream(invocation) {
+      selected.push(invocation.deployment.deploymentId);
+      yield* streamOperation(invocation);
+    },
+  };
+  const costed = (deploymentId: string, output: number) =>
+    createModelDeployment({
+      deploymentId,
+      adapterId: "mock",
+      providerModelId: "model",
+      capabilities: ["generation", "streaming"],
+      contextWindowTokens: 131_072,
+      prices: {
+        currency: "USD",
+        unit: "micros_per_million_tokens",
+        input: 0,
+        output,
+        cacheRead: 0,
+      },
+      enabled: true,
+    });
+  const app = createApp({
+    adapter,
+    deployments: [costed("expensive", 200), costed("cheap", 100)],
+  });
+  const url = new URL(await app.listen({ host: "127.0.0.1", port: 0 }));
+  try {
+    const streamed = await postCompletion(url, streamRequest);
+    expect(streamed.status).toBe(200);
+
+    const plain = await postCompletion(url, {
+      ...streamRequest,
+      stream: false,
+    });
+    expect(plain.status).toBe(200);
+
+    expect(selected).toEqual(["cheap", "cheap"]);
+  } finally {
+    await app.close();
+  }
+});
+
+test("committed stream failure records one error frame and no retry", async () => {
+  let calls = 0;
+  const adapter: ProviderAdapter = {
+    async generate() {
+      return success;
+    },
+    async *stream() {
+      calls++;
+      yield createStreamEvent({ type: "content_delta", delta: "Partial" });
+      throw NormalizedProviderError.create({
+        category: "provider_error",
+        retryable: true,
+        message: "boom",
+      });
+    },
+  };
+  await withServer(adapter, async (post) => {
+    const response = await post(streamRequest);
+    expect(response.status).toBe(200);
+    const frames = parseFrames(response.body);
+    expect(frames).toHaveLength(2);
+    expect(parseChunk(frames[0]).choices[0]?.delta.content).toBe("Partial");
+    expect(JSON.parse(frames[1])).toEqual(
+      new ProxyError("upstream_error").body,
+    );
+    expect(response.body).not.toContain("[DONE]");
+    expect(calls).toBe(1);
+  });
+});
+
+test("repeated committed stream failures open the circuit", async () => {
+  const adapter: ProviderAdapter = {
+    async generate() {
+      return success;
+    },
+    async *stream() {
+      yield createStreamEvent({ type: "content_delta", delta: "Partial" });
+      throw NormalizedProviderError.create({
+        category: "provider_error",
+        retryable: true,
+        message: "boom",
+      });
+    },
+  };
+  const app = createApp({ adapter });
+  const url = new URL(await app.listen({ host: "127.0.0.1", port: 0 }));
+  const post = (payload: unknown) => postCompletion(url, payload);
+  try {
+    for (let i = 0; i < 5; i++) {
+      const response = await post(streamRequest);
+      expect(response.status).toBe(200);
+    }
+    const response = await post(streamRequest);
+    expect(response.status).toBe(503);
+    expect(JSON.parse(response.body)).toEqual(
+      new ProxyError("deployment_unavailable").body,
+    );
+  } finally {
+    await app.close();
+  }
 });

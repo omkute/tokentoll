@@ -402,4 +402,31 @@ describe("createDeploymentRouter", () => {
     expect(generateCalls).toBe(0);
     expect(streamCalls).toBe(0);
   });
+
+  test("streaming and non-streaming requirements select the same deployment", () => {
+    const deployments = [
+      deployment("expensive", {
+        prices: {
+          currency: "USD",
+          unit: "micros_per_million_tokens",
+          input: 0,
+          output: 200,
+          cacheRead: 0,
+        },
+      }),
+      deployment("cheap", {
+        prices: {
+          currency: "USD",
+          unit: "micros_per_million_tokens",
+          input: 0,
+          output: 100,
+          cacheRead: 0,
+        },
+      }),
+    ];
+    const subject = router(deployments);
+
+    expect(subject.select(generation)?.deployment.deploymentId).toBe("cheap");
+    expect(subject.select(streaming)?.deployment.deploymentId).toBe("cheap");
+  });
 });

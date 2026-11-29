@@ -81,3 +81,17 @@ The service SHALL load and validate the provider credential store before opening
 
 - **WHEN** the server runs with a credential store
 - **THEN** it does not modify the credential file; provisioning and rewrap remain offline operations
+
+### Requirement: Resilience cleanup during shutdown
+
+During graceful shutdown, the process SHALL cancel outstanding resilience attempts, clear circuit timers, and ensure no retry or fallback work continues after the listener closes.
+
+#### Scenario: Shutdown cancels attempts
+
+- **WHEN** SIGINT or SIGTERM is received while a resilience attempt is active
+- **THEN** the attempt is cancelled and no further retry or fallback occurs
+
+#### Scenario: Shutdown clears circuit timers
+
+- **WHEN** the listener closes
+- **THEN** circuit timers are cleared and no timer remains active

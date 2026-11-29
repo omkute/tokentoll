@@ -9,6 +9,7 @@ import {
   createGenerationResponse,
   NormalizedProviderError,
   type NormalizedGenerationRequest,
+  type NormalizedStreamEvent,
 } from "../domain/provider-contracts.js";
 import {
   PERMISSION_CHAT_COMPLETIONS_CREATE,
@@ -20,6 +21,8 @@ import type {
   ProviderCredentialStore,
   ResolvedProviderCredential,
 } from "../domain/provider-credentials.js";
+import { DEFAULT_RESILIENCE_CONFIG, type ResilienceConfig } from "../config.js";
+import type { CircuitRegistry } from "../domain/circuit-registry.js";
 import {
   mapChatUsage,
   createStreamControl,
@@ -149,8 +152,27 @@ export function registerChatCompletions(
   tenantRegistry: TenantRegistry,
   credentialStore?: ProviderCredentialStore,
   requestTimeoutMs?: number,
+  circuitRegistry?: CircuitRegistry,
+  resilienceConfig?: ResilienceConfig,
 ): void {
   const deadlineMs = requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
+  const resilience = resilienceConfig ?? DEFAULT_RESILIENCE_CONFIG;
+
+  function isRetryableError(error: unknown): boolean {
+    return (
+      error instanceof NormalizedProviderError &&
+      error.retryable &&
+      error.category !== "invalid_request"
+    );
+  }
+
+  function mapAdapterError(error: unknown): ProxyError {
+    if (error instanceof ProxyError) return error;
+    if (error instanceof NormalizedProviderError) {
+      return normalizeProxyError(error);
+    }
+    return new ProxyError("internal_error");
+  }
   app.register(async (proxy) => {
     let active = 0;
     // Set synchronously at the start of preClose. From that moment new
@@ -240,31 +262,33 @@ export function registerChatCompletions(
         if (request.tenantContext === null)
           throw new ProxyError("internal_error");
         const parsed = parseChatRequest(request.body);
-        const selected = router.select({
+        const requirements = {
           capabilities: parsed.stream
             ? STREAMING_CAPABILITIES
             : GENERATION_CAPABILITIES,
           contextTokens: estimateContextTokens(parsed.request),
           request: parsed.request,
-        });
-        if (selected === undefined)
-          throw new ProxyError("deployment_unavailable");
-        const { adapter, deployment } = selected;
-        const streamOperation = parsed.stream ? adapter.stream : undefined;
-        if (parsed.stream && streamOperation === undefined)
+        } as const;
+
+        // Circuit-aware eligibility happens before admission: if every
+        // deployment is open, fail with deployment_unavailable and consume
+        // no permit.
+        const initialSelected = router.select(requirements);
+        if (initialSelected === undefined)
           throw new ProxyError("deployment_unavailable");
 
-        // Resolve the deployment-owned credential lazily: after selection so
-        // only the chosen deployment decrypts, and before admission so a
-        // failure consumes no permit and commits no SSE frame.
-        let credential: ResolvedProviderCredential | undefined;
-        if (deployment.credentialId !== undefined) {
+        // Resolve the initially selected deployment's credential before
+        // admission so a credential failure consumes no permit.
+        let initialCredential: ResolvedProviderCredential | undefined;
+        if (initialSelected.deployment.credentialId !== undefined) {
           try {
-            credential = credentialStore?.resolve(deployment.credentialId);
+            initialCredential = credentialStore?.resolve(
+              initialSelected.deployment.credentialId,
+            );
           } catch {
             throw new ProxyError("credential_unavailable");
           }
-          if (credential === undefined)
+          if (initialCredential === undefined)
             throw new ProxyError("credential_unavailable");
         }
 
@@ -275,26 +299,103 @@ export function registerChatCompletions(
         if (active >= 64) throw new ProxyError("gateway_busy");
         active++;
         try {
-          if (streamOperation === undefined) {
-            let response: unknown;
+          if (!parsed.stream) {
+            const controller = new AbortController();
+            const timer = setTimeout(() => controller.abort(), deadlineMs);
+            timer.unref();
+            const failed = new Set<string>();
+            let lastError: unknown;
             try {
-              response = await adapter.generate({
-                request: parsed.request,
-                deployment,
-                ...(credential !== undefined ? { credential } : {}),
-              });
-            } catch (error) {
-              throw error instanceof NormalizedProviderError
-                ? normalizeProxyError(error)
-                : new ProxyError("internal_error");
+              for (
+                let attempt = 0;
+                attempt < resilience.maxAttempts;
+                attempt++
+              ) {
+                if (controller.signal.aborted) {
+                  throw new ProxyError("upstream_timeout");
+                }
+                const selected = router.select(requirements, [...failed]);
+                if (selected === undefined) {
+                  if (lastError !== undefined) break;
+                  throw new ProxyError("deployment_unavailable");
+                }
+                const { adapter, deployment } = selected;
+                const breaker = circuitRegistry?.get(deployment.deploymentId);
+                if (breaker?.isOpen()) {
+                  failed.add(deployment.deploymentId);
+                  continue;
+                }
+                if (breaker && !breaker.canExecute()) {
+                  failed.add(deployment.deploymentId);
+                  continue;
+                }
+
+                let credential: ResolvedProviderCredential | undefined;
+                if (deployment.credentialId !== undefined) {
+                  if (
+                    deployment.deploymentId ===
+                    initialSelected.deployment.deploymentId
+                  ) {
+                    credential = initialCredential;
+                  } else {
+                    try {
+                      credential = credentialStore?.resolve(
+                        deployment.credentialId,
+                      );
+                    } catch {
+                      throw new ProxyError("credential_unavailable");
+                    }
+                    if (credential === undefined)
+                      throw new ProxyError("credential_unavailable");
+                  }
+                }
+
+                let generatedResponse: unknown;
+                let succeededAttempt = false;
+                try {
+                  generatedResponse = await adapter.generate({
+                    request: parsed.request,
+                    deployment,
+                    signal: controller.signal,
+                    ...(credential !== undefined ? { credential } : {}),
+                  });
+                  breaker?.recordSuccess();
+                  succeededAttempt = true;
+                } catch (error) {
+                  breaker?.recordFailure();
+                  lastError = error;
+                  if (!isRetryableError(error)) {
+                    throw error instanceof NormalizedProviderError
+                      ? normalizeProxyError(error)
+                      : new ProxyError("internal_error");
+                  }
+                  const otherAvailable =
+                    router.select(requirements, [
+                      ...failed,
+                      deployment.deploymentId,
+                    ]) !== undefined;
+                  if (otherAvailable && attempt >= resilience.maxAttempts - 2) {
+                    failed.add(deployment.deploymentId);
+                  }
+                }
+                if (succeededAttempt) {
+                  return reply
+                    .type("application/json")
+                    .send(serializeChatResponse(generatedResponse));
+                }
+              }
+              if (lastError !== undefined) {
+                throw lastError instanceof NormalizedProviderError
+                  ? normalizeProxyError(lastError)
+                  : new ProxyError("internal_error");
+              }
+              throw new ProxyError("deployment_unavailable");
+            } finally {
+              clearTimeout(timer);
             }
-            return reply
-              .type("application/json")
-              .send(serializeChatResponse(response));
           }
-          // One controller and one deadline timer per streaming request; the
-          // timer is cleared on every exit path and an idle deadline never
-          // holds the event loop open.
+
+          // Streaming path.
           const control = createStreamControl();
           const deadline = setTimeout(
             () => control.abort("timeout"),
@@ -306,27 +407,161 @@ export function registerChatCompletions(
             markSettled = resolve;
           });
           const entry: ActiveStream = { control, settled };
-          // Registered synchronously with admission, before the adapter is
-          // invoked, so preClose can abort even a stream that has not yet
-          // produced — let alone committed — its first event. The closing
-          // gate above makes this the only registration point, and the
-          // check-and-register span is fully synchronous, so no entry can
-          // appear after preClose started. Unregistered and settled on
-          // every exit path below.
           activeStreams.add(entry);
           try {
-            await streamChatCompletion(
-              reply,
-              streamOperation.call(adapter, {
+            const failed = new Set<string>();
+            let lastError: unknown;
+            let succeeded = false;
+            let streamAttemptCount = 0;
+            while (!succeeded && failed.size < 100) {
+              if (control.signal.aborted) {
+                throw new ProxyError(
+                  control.reason === "timeout"
+                    ? "upstream_timeout"
+                    : "internal_error",
+                );
+              }
+              const selected = router.select(requirements, [...failed]);
+              if (selected === undefined) {
+                if (lastError !== undefined) break;
+                throw new ProxyError("deployment_unavailable");
+              }
+              const { adapter, deployment } = selected;
+              streamAttemptCount += 1;
+              const breaker = circuitRegistry?.get(deployment.deploymentId);
+              if (breaker?.isOpen()) {
+                failed.add(deployment.deploymentId);
+                continue;
+              }
+              if (breaker && !breaker.canExecute()) {
+                failed.add(deployment.deploymentId);
+                continue;
+              }
+
+              const streamOperation = adapter.stream;
+              if (streamOperation === undefined) {
+                failed.add(deployment.deploymentId);
+                continue;
+              }
+
+              let credential: ResolvedProviderCredential | undefined;
+              if (deployment.credentialId !== undefined) {
+                try {
+                  credential = credentialStore?.resolve(
+                    deployment.credentialId,
+                  );
+                } catch {
+                  throw new ProxyError("credential_unavailable");
+                }
+                if (credential === undefined)
+                  throw new ProxyError("credential_unavailable");
+              }
+
+              const invocation = {
                 request: parsed.request,
                 deployment,
                 signal: control.signal,
                 ...(credential !== undefined ? { credential } : {}),
-              }),
-              control,
-              parsed.includeUsage,
-              CHAT_MODEL,
-            );
+              };
+
+              // Prefetch the first event so retry/fallback can occur before
+              // any frame is committed.
+              const asyncIterable = streamOperation.call(adapter, invocation);
+              const iterator = asyncIterable[Symbol.asyncIterator]();
+              let first: IteratorResult<NormalizedStreamEvent>;
+              try {
+                first = await raceFirstEvent(iterator, control);
+              } catch (error) {
+                breaker?.recordFailure();
+                lastError = error;
+                if (!isRetryableError(error)) {
+                  throw mapAdapterError(error);
+                }
+                const otherAvailable =
+                  router.select(requirements, [
+                    ...failed,
+                    deployment.deploymentId,
+                  ]) !== undefined;
+                if (
+                  otherAvailable &&
+                  streamAttemptCount >= resilience.maxAttempts - 1
+                ) {
+                  failed.add(deployment.deploymentId);
+                }
+                await iterator.return?.().catch(() => undefined);
+                continue;
+              }
+              if (first.done) {
+                lastError = new ProxyError("invalid_provider_response");
+                // Not a normalized provider error; do not retry.
+                throw new ProxyError("invalid_provider_response");
+              }
+
+              const wrapped: AsyncIterable<NormalizedStreamEvent> = {
+                [Symbol.asyncIterator]: () => ({
+                  async next() {
+                    // First call returns the prefetched event; subsequent
+                    // calls delegate to the underlying iterator.
+                    if (!prefetchedConsumed) {
+                      prefetchedConsumed = true;
+                      return first;
+                    }
+                    return iterator.next();
+                  },
+                  async return() {
+                    return (
+                      (await iterator.return?.()) ?? {
+                        done: true,
+                        value: undefined,
+                      }
+                    );
+                  },
+                }),
+              };
+              let prefetchedConsumed = false;
+
+              try {
+                const completedCleanly = await streamChatCompletion(
+                  reply,
+                  wrapped,
+                  control,
+                  parsed.includeUsage,
+                  CHAT_MODEL,
+                );
+                if (completedCleanly) {
+                  breaker?.recordSuccess();
+                  succeeded = true;
+                } else {
+                  breaker?.recordFailure();
+                  succeeded = true;
+                }
+              } catch (error) {
+                breaker?.recordFailure();
+                lastError = error;
+                if (!isRetryableError(error)) {
+                  throw mapAdapterError(error);
+                }
+                const otherAvailable =
+                  router.select(requirements, [
+                    ...failed,
+                    deployment.deploymentId,
+                  ]) !== undefined;
+                if (
+                  otherAvailable &&
+                  streamAttemptCount >= resilience.maxAttempts - 1
+                ) {
+                  failed.add(deployment.deploymentId);
+                }
+                await iterator.return?.().catch(() => undefined);
+              }
+            }
+
+            if (!succeeded) {
+              if (lastError !== undefined) {
+                throw mapAdapterError(lastError);
+              }
+              throw new ProxyError("deployment_unavailable");
+            }
             return;
           } finally {
             clearTimeout(deadline);
@@ -339,4 +574,49 @@ export function registerChatCompletions(
       },
     );
   });
+}
+
+async function raceFirstEvent(
+  iterator: AsyncIterator<NormalizedStreamEvent>,
+  control: StreamControl,
+): Promise<IteratorResult<NormalizedStreamEvent>> {
+  const before = control.reason;
+  if (before !== undefined) {
+    throw new ProxyError(
+      before === "timeout" ? "upstream_timeout" : "internal_error",
+    );
+  }
+
+  let onAbort: (() => void) | undefined;
+  const aborted = new Promise<true>((resolve) => {
+    if (control.signal.aborted) {
+      resolve(true);
+      return;
+    }
+    onAbort = () => resolve(true);
+    control.signal.addEventListener("abort", onAbort, { once: true });
+  });
+
+  const raced = await Promise.race([
+    iterator.next().then(
+      (result) => ({ kind: "next" as const, result }),
+      (error) => ({ kind: "error" as const, error }),
+    ),
+    aborted.then(() => ({ kind: "abort" as const })),
+  ]);
+
+  if (onAbort !== undefined) {
+    control.signal.removeEventListener("abort", onAbort);
+  }
+
+  if (raced.kind === "error") {
+    throw raced.error;
+  }
+  if (raced.kind === "abort") {
+    const reason = control.reason;
+    throw new ProxyError(
+      reason === "timeout" ? "upstream_timeout" : "internal_error",
+    );
+  }
+  return raced.result;
 }

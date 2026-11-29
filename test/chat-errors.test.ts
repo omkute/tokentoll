@@ -46,7 +46,7 @@ test.each(errors)(
           },
         });
         expect(response.headers["retry-after"]).toBeUndefined();
-        expect(calls).toBe(1);
+        expect(calls).toBe(retryable ? 3 : 1);
       } finally {
         await app.close();
       }

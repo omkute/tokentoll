@@ -106,6 +106,11 @@ curl http://127.0.0.1:3000/health
 | `PROVIDER_CREDENTIALS_FILE`                 | optional             | A non-empty filesystem path (after trimming, without NUL bytes) to a versioned encrypted credential envelope |
 | `PROVIDER_CREDENTIALS_MASTER_KEYS`          | optional (with file) | A JSON object of 1–4 key IDs mapped to base64url 256-bit master keys                                         |
 | `PROVIDER_CREDENTIALS_ACTIVE_MASTER_KEY_ID` | optional (with file) | The key ID used for new encryptions; must be present in the ring                                             |
+| `RESILIENCE_MAX_ATTEMPTS`                   | `3`                  | A decimal integer from `1` through `5`                                                                       |
+| `RESILIENCE_FAILURE_THRESHOLD`              | `5`                  | A decimal integer from `1` through `100` failures within the window                                          |
+| `RESILIENCE_FAILURE_WINDOW_MS`              | `60000`              | A decimal integer from `1000` through `3600000` ms                                                           |
+| `RESILIENCE_RESET_TIMEOUT_MS`               | `30000`              | A decimal integer from `1000` through `3600000` ms                                                           |
+| `RESILIENCE_HALF_OPEN_PROBE_LIMIT`          | `1`                  | A decimal integer from `1` through `10` probes                                                               |
 
 When `TENANT_KEYS_FILE` is set and points to an existing file, startup loads and
 validates that file and ignores `TENANT_KEYS`. When `TENANT_KEYS_FILE` is set
@@ -116,6 +121,33 @@ in memory and refuses `POST /v1/keys*` lifecycle mutations with HTTP 503
 `key_lifecycle_unavailable`. Invalid configuration fails before the HTTP
 listener opens. `GET /health` reports process liveness only; it does not claim
 downstream readiness.
+
+### Provider resilience
+
+Retryability is determined solely from normalized provider errors: category plus
+retryable flag. `invalid_request` is never retried and is not eligible for
+fallback. Each request performs at most `RESILIENCE_MAX_ATTEMPTS` adapter
+invocations with no artificial delay. Retries and fallback occur only before any
+response byte or SSE frame is committed; after commit, one error frame
+terminates the stream without `DONE` or another invocation. Ambiguous timeouts
+fail closed.
+
+Fallback runs only after retry exhaustion, re-running eligibility and
+cost-aware selection over remaining deployments while excluding failed and
+open-circuit deployments. A single admission permit covers the whole sequence.
+
+Each deployment has an in-process circuit breaker keyed by deployment identity.
+Circuits are closed during normal operation, open after
+`RESILIENCE_FAILURE_THRESHOLD` failures within `RESILIENCE_FAILURE_WINDOW_MS`,
+and become half-open after `RESILIENCE_RESET_TIMEOUT_MS`, allowing
+`RESILIENCE_HALF_OPEN_PROBE_LIMIT` probes. Health and availability remain
+neutral defaults. When every eligible deployment has an open circuit, the
+request fails with `deployment_unavailable` before admission and invokes no
+adapter.
+
+Circuit timers are bounded by deployment count, unrefed, and cleared during
+shutdown. No network clients, queues, workers, or background work are
+introduced.
 
 ### Tenant authentication, RBAC authorization, and virtual-key lifecycle
 

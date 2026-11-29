@@ -73,12 +73,17 @@ A deployment catalog SHALL contain deployments whose token rates use the same cu
 
 ### Requirement: Neutral unimplemented routing signals
 
-In this slice, health, availability, and circuit state SHALL have a neutral default of available, healthy, and closed. The gateway SHALL NOT exclude an eligible deployment based on those signals. Provider resilience behavior remains excluded.
+In this slice, health and availability SHALL retain neutral defaults of healthy and available. Circuit state SHALL be real and SHALL be consulted during eligibility. An eligible deployment whose circuit is open SHALL be excluded by circuit-state eligibility. Cost-aware selection SHALL otherwise preserve configured rates and deterministic tie-breaking.
 
 #### Scenario: Neutral default does not exclude
 
-- **WHEN** an eligible deployment has no health, availability, or circuit-state input
+- **WHEN** an eligible deployment has no health or availability input
 - **THEN** it remains eligible and selectable
+
+#### Scenario: Circuit state excludes open deployments
+
+- **WHEN** an eligible deployment has an open circuit
+- **THEN** it is excluded from selection
 
 ### Requirement: Pure in-memory selection
 
@@ -97,3 +102,17 @@ Cost-aware selection SHALL apply to both non-streaming and streaming requests. T
 
 - **WHEN** a streaming request and a non-streaming request have the same eligible set and estimates
 - **THEN** the same deployment is selected apart from capability requirements
+
+### Requirement: Circuit-aware cost selection
+
+Cost-aware selection SHALL skip deployments excluded by circuit state before comparing configured token rates. It SHALL NOT change cost estimation, rate comparison, or catalog-position tie-breaking.
+
+#### Scenario: Open circuit is skipped before cost comparison
+
+- **WHEN** the lowest-cost deployment has an open circuit
+- **THEN** the next eligible deployment by cost is selected
+
+#### Scenario: Cost comparison is unchanged
+
+- **WHEN** circuit state does not exclude any deployment
+- **THEN** selection matches the prior cost-aware behavior

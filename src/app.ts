@@ -5,6 +5,11 @@ import type { ModelDeployment } from "./domain/model-deployment.js";
 import type { ProviderAdapter } from "./domain/provider-adapter.js";
 import type { ProviderCredentialStore } from "./domain/provider-credentials.js";
 import type { TenantRegistry } from "./domain/tenant-identity.js";
+import {
+  createCircuitRegistry,
+  type CircuitRegistry,
+} from "./domain/circuit-registry.js";
+import { DEFAULT_RESILIENCE_CONFIG, type ResilienceConfig } from "./config.js";
 import { registerChatCompletions } from "./http/chat-completions.js";
 import { registerKeys } from "./http/keys.js";
 import { registerTeams } from "./http/teams.js";
@@ -17,6 +22,8 @@ export interface CreateAppOptions {
   readonly adapters?: ReadonlyMap<string, ProviderAdapter>;
   readonly credentialStore?: ProviderCredentialStore;
   readonly requestTimeoutMs?: number;
+  readonly resilience?: ResilienceConfig;
+  readonly circuitRegistry?: CircuitRegistry;
 }
 
 export function createApp(options: CreateAppOptions): FastifyInstance {
@@ -30,6 +37,9 @@ export function createApp(options: CreateAppOptions): FastifyInstance {
   for (const [adapterId, adapter] of options.adapters ?? []) {
     adapters.set(adapterId, adapter);
   }
+  const resilience = options.resilience ?? DEFAULT_RESILIENCE_CONFIG;
+  const circuitRegistry =
+    options.circuitRegistry ?? createCircuitRegistry(resilience);
   const router = createDeploymentRouter(
     createDeploymentCatalog({
       deployments: options.deployments ?? [mock.deployment],
@@ -38,6 +48,7 @@ export function createApp(options: CreateAppOptions): FastifyInstance {
         ? { credentials: options.credentialStore }
         : {}),
     }),
+    circuitRegistry,
   );
 
   app.get("/health", () => ({ status: "ok" as const }));
@@ -47,9 +58,15 @@ export function createApp(options: CreateAppOptions): FastifyInstance {
     options.tenantRegistry,
     options.credentialStore,
     options.requestTimeoutMs,
+    circuitRegistry,
+    resilience,
   );
   registerKeys(app, options.tenantRegistry);
   registerTeams(app, options.tenantRegistry);
+
+  app.addHook("onClose", async () => {
+    circuitRegistry.dispose();
+  });
 
   return app;
 }

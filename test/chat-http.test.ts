@@ -95,8 +95,13 @@ test("wire fields end at the edge and each valid request invokes the fixed targe
       {
         request: { messages: input.messages, maxOutputTokens: 16 },
         deployment: mock.deployment,
+        signal: expect.any(AbortSignal),
       },
-      { request: { messages: mixed.messages }, deployment: mock.deployment },
+      {
+        request: { messages: mixed.messages },
+        deployment: mock.deployment,
+        signal: expect.any(AbortSignal),
+      },
     ]);
     for (const payload of [
       ...rejected,
@@ -279,6 +284,55 @@ test("selection skips a disabled first deployment and invokes the later eligible
     expect(response.statusCode).toBe(200);
     expect(calls).toHaveLength(1);
     expect(calls[0]?.deployment.deploymentId).toBe("second");
+  } finally {
+    await app.close();
+  }
+});
+
+test("selection invokes the lowest estimated cost eligible deployment", async () => {
+  const calls: ProviderInvocation[] = [];
+  const app = createApp({
+    adapter: {
+      async generate(invocation) {
+        calls.push(invocation);
+        return success;
+      },
+    },
+    deployments: [
+      deployment({
+        deploymentId: "expensive",
+        prices: {
+          currency: "USD",
+          unit: "micros_per_million_tokens",
+          input: 0,
+          output: 200,
+          cacheRead: 0,
+        },
+      }),
+      deployment({
+        deploymentId: "cheap",
+        prices: {
+          currency: "USD",
+          unit: "micros_per_million_tokens",
+          input: 0,
+          output: 100,
+          cacheRead: 0,
+        },
+      }),
+    ],
+  });
+
+  try {
+    const response = await app.inject({
+      method: "POST",
+      url: "/v1/chat/completions",
+      headers: authHeaders(),
+      payload: input,
+    });
+
+    expect(response.statusCode).toBe(200);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.deployment.deploymentId).toBe("cheap");
   } finally {
     await app.close();
   }

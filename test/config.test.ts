@@ -30,6 +30,13 @@ describe("loadRuntimeConfig", () => {
       port: 3000,
       shutdownGraceMs: 10_000,
       requestTimeoutMs: 30_000,
+      resilience: {
+        maxAttempts: 3,
+        failureThreshold: 5,
+        failureWindowMs: 60_000,
+        resetTimeoutMs: 30_000,
+        halfOpenProbeLimit: 1,
+      },
     });
     expect(Object.isFrozen(config)).toBe(true);
   });
@@ -49,6 +56,13 @@ describe("loadRuntimeConfig", () => {
       shutdownGraceMs: 2500,
       requestTimeoutMs: 45_000,
       tenantKeysFile: "./data/tenant-keys.json",
+      resilience: {
+        maxAttempts: 3,
+        failureThreshold: 5,
+        failureWindowMs: 60_000,
+        resetTimeoutMs: 30_000,
+        halfOpenProbeLimit: 1,
+      },
     });
   });
 
@@ -67,6 +81,13 @@ describe("loadRuntimeConfig", () => {
       shutdownGraceMs: 5000,
       requestTimeoutMs: 20_000,
       tenantKeysFile: "/var/lib/tokentoll/keys.json",
+      resilience: {
+        maxAttempts: 3,
+        failureThreshold: 5,
+        failureWindowMs: 60_000,
+        resetTimeoutMs: 30_000,
+        halfOpenProbeLimit: 1,
+      },
     });
   });
 

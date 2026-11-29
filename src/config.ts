@@ -12,6 +12,14 @@ export interface ProviderCredentialsConfig {
   readonly masterKeyRing: MasterKeyRing;
 }
 
+export interface ResilienceConfig {
+  readonly maxAttempts: number;
+  readonly failureThreshold: number;
+  readonly failureWindowMs: number;
+  readonly resetTimeoutMs: number;
+  readonly halfOpenProbeLimit: number;
+}
+
 export interface RuntimeConfig {
   readonly host: string;
   readonly port: number;
@@ -19,14 +27,28 @@ export interface RuntimeConfig {
   readonly requestTimeoutMs: number;
   readonly tenantKeysFile?: string;
   readonly providerCredentials?: ProviderCredentialsConfig;
+  readonly resilience: ResilienceConfig;
 }
 
 export type RuntimeEnvironment = Readonly<Record<string, string | undefined>>;
+
+export const DEFAULT_RESILIENCE_CONFIG: ResilienceConfig = Object.freeze({
+  maxAttempts: 3,
+  failureThreshold: 5,
+  failureWindowMs: 60_000,
+  resetTimeoutMs: 30_000,
+  halfOpenProbeLimit: 1,
+});
 
 const DEFAULT_HOST = "0.0.0.0";
 const DEFAULT_PORT = 3000;
 const DEFAULT_SHUTDOWN_GRACE_MS = 10_000;
 const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
+const DEFAULT_RESILIENCE_MAX_ATTEMPTS = 3;
+const DEFAULT_RESILIENCE_FAILURE_THRESHOLD = 5;
+const DEFAULT_RESILIENCE_FAILURE_WINDOW_MS = 60_000;
+const DEFAULT_RESILIENCE_RESET_TIMEOUT_MS = 30_000;
+const DEFAULT_RESILIENCE_HALF_OPEN_PROBE_LIMIT = 1;
 
 const PORT_MIN = 1;
 const PORT_MAX = 65_535;
@@ -34,6 +56,16 @@ const SHUTDOWN_GRACE_MS_MIN = 1;
 const SHUTDOWN_GRACE_MS_MAX = 60_000;
 const REQUEST_TIMEOUT_MS_MIN = 1;
 const REQUEST_TIMEOUT_MS_MAX = 300_000;
+const RESILIENCE_MAX_ATTEMPTS_MIN = 1;
+const RESILIENCE_MAX_ATTEMPTS_MAX = 5;
+const RESILIENCE_FAILURE_THRESHOLD_MIN = 1;
+const RESILIENCE_FAILURE_THRESHOLD_MAX = 100;
+const RESILIENCE_FAILURE_WINDOW_MS_MIN = 1000;
+const RESILIENCE_FAILURE_WINDOW_MS_MAX = 3_600_000;
+const RESILIENCE_RESET_TIMEOUT_MS_MIN = 1000;
+const RESILIENCE_RESET_TIMEOUT_MS_MAX = 3_600_000;
+const RESILIENCE_HALF_OPEN_PROBE_LIMIT_MIN = 1;
+const RESILIENCE_HALF_OPEN_PROBE_LIMIT_MAX = 10;
 
 export type RuntimeConfigVariable =
   | "HOST"
@@ -41,6 +73,11 @@ export type RuntimeConfigVariable =
   | "SHUTDOWN_GRACE_MS"
   | "REQUEST_TIMEOUT_MS"
   | "TENANT_KEYS_FILE"
+  | "RESILIENCE_MAX_ATTEMPTS"
+  | "RESILIENCE_FAILURE_THRESHOLD"
+  | "RESILIENCE_FAILURE_WINDOW_MS"
+  | "RESILIENCE_RESET_TIMEOUT_MS"
+  | "RESILIENCE_HALF_OPEN_PROBE_LIMIT"
   | typeof PROVIDER_CREDENTIALS_FILE_VARIABLE
   | typeof PROVIDER_CREDENTIALS_MASTER_KEYS_VARIABLE
   | typeof PROVIDER_CREDENTIALS_ACTIVE_MASTER_KEY_ID_VARIABLE;
@@ -195,6 +232,75 @@ export function loadRuntimeConfig(
     }
   }
 
+  const configuredResilienceMaxAttempts = environment.RESILIENCE_MAX_ATTEMPTS;
+  const resilienceMaxAttempts =
+    configuredResilienceMaxAttempts === undefined
+      ? DEFAULT_RESILIENCE_MAX_ATTEMPTS
+      : parseInteger(
+          configuredResilienceMaxAttempts,
+          RESILIENCE_MAX_ATTEMPTS_MIN,
+          RESILIENCE_MAX_ATTEMPTS_MAX,
+        );
+  if (resilienceMaxAttempts === undefined) {
+    invalidVariables.push("RESILIENCE_MAX_ATTEMPTS");
+  }
+
+  const configuredResilienceFailureThreshold =
+    environment.RESILIENCE_FAILURE_THRESHOLD;
+  const resilienceFailureThreshold =
+    configuredResilienceFailureThreshold === undefined
+      ? DEFAULT_RESILIENCE_FAILURE_THRESHOLD
+      : parseInteger(
+          configuredResilienceFailureThreshold,
+          RESILIENCE_FAILURE_THRESHOLD_MIN,
+          RESILIENCE_FAILURE_THRESHOLD_MAX,
+        );
+  if (resilienceFailureThreshold === undefined) {
+    invalidVariables.push("RESILIENCE_FAILURE_THRESHOLD");
+  }
+
+  const configuredResilienceFailureWindowMs =
+    environment.RESILIENCE_FAILURE_WINDOW_MS;
+  const resilienceFailureWindowMs =
+    configuredResilienceFailureWindowMs === undefined
+      ? DEFAULT_RESILIENCE_FAILURE_WINDOW_MS
+      : parseInteger(
+          configuredResilienceFailureWindowMs,
+          RESILIENCE_FAILURE_WINDOW_MS_MIN,
+          RESILIENCE_FAILURE_WINDOW_MS_MAX,
+        );
+  if (resilienceFailureWindowMs === undefined) {
+    invalidVariables.push("RESILIENCE_FAILURE_WINDOW_MS");
+  }
+
+  const configuredResilienceResetTimeoutMs =
+    environment.RESILIENCE_RESET_TIMEOUT_MS;
+  const resilienceResetTimeoutMs =
+    configuredResilienceResetTimeoutMs === undefined
+      ? DEFAULT_RESILIENCE_RESET_TIMEOUT_MS
+      : parseInteger(
+          configuredResilienceResetTimeoutMs,
+          RESILIENCE_RESET_TIMEOUT_MS_MIN,
+          RESILIENCE_RESET_TIMEOUT_MS_MAX,
+        );
+  if (resilienceResetTimeoutMs === undefined) {
+    invalidVariables.push("RESILIENCE_RESET_TIMEOUT_MS");
+  }
+
+  const configuredResilienceHalfOpenProbeLimit =
+    environment.RESILIENCE_HALF_OPEN_PROBE_LIMIT;
+  const resilienceHalfOpenProbeLimit =
+    configuredResilienceHalfOpenProbeLimit === undefined
+      ? DEFAULT_RESILIENCE_HALF_OPEN_PROBE_LIMIT
+      : parseInteger(
+          configuredResilienceHalfOpenProbeLimit,
+          RESILIENCE_HALF_OPEN_PROBE_LIMIT_MIN,
+          RESILIENCE_HALF_OPEN_PROBE_LIMIT_MAX,
+        );
+  if (resilienceHalfOpenProbeLimit === undefined) {
+    invalidVariables.push("RESILIENCE_HALF_OPEN_PROBE_LIMIT");
+  }
+
   let providerCredentials: ProviderCredentialsConfig | undefined;
   try {
     providerCredentials = loadProviderCredentialsConfig(environment);
@@ -213,7 +319,12 @@ export function loadRuntimeConfig(
   if (
     port === undefined ||
     shutdownGraceMs === undefined ||
-    requestTimeoutMs === undefined
+    requestTimeoutMs === undefined ||
+    resilienceMaxAttempts === undefined ||
+    resilienceFailureThreshold === undefined ||
+    resilienceFailureWindowMs === undefined ||
+    resilienceResetTimeoutMs === undefined ||
+    resilienceHalfOpenProbeLimit === undefined
   ) {
     throw new Error("Runtime configuration validation invariant violated");
   }
@@ -225,5 +336,12 @@ export function loadRuntimeConfig(
     requestTimeoutMs,
     ...(tenantKeysFile !== undefined ? { tenantKeysFile } : {}),
     ...(providerCredentials !== undefined ? { providerCredentials } : {}),
+    resilience: Object.freeze({
+      maxAttempts: resilienceMaxAttempts,
+      failureThreshold: resilienceFailureThreshold,
+      failureWindowMs: resilienceFailureWindowMs,
+      resetTimeoutMs: resilienceResetTimeoutMs,
+      halfOpenProbeLimit: resilienceHalfOpenProbeLimit,
+    }),
   });
 }
