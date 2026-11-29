@@ -41,6 +41,32 @@ export const MODEL_PRICING_TABLE: Record<string, ModelPricing> = {
     completionPerMillion: 0.24,
   },
 
+  // NVIDIA Nemotron
+  "nvidia/llama-3.1-nemotron-70b-instruct": {
+    promptPerMillion: 0.35,
+    completionPerMillion: 0.4,
+  },
+  "llama-3.1-nemotron-70b-instruct": {
+    promptPerMillion: 0.35,
+    completionPerMillion: 0.4,
+  },
+  "nvidia/nemotron-4-340b-instruct": {
+    promptPerMillion: 1.0,
+    completionPerMillion: 2.0,
+  },
+  "nemotron-4-340b-instruct": {
+    promptPerMillion: 1.0,
+    completionPerMillion: 2.0,
+  },
+  "nvidia/nemotron-mini-4b-instruct": {
+    promptPerMillion: 0.05,
+    completionPerMillion: 0.1,
+  },
+  "nemotron-mini-4b-instruct": {
+    promptPerMillion: 0.05,
+    completionPerMillion: 0.1,
+  },
+
   // Self-hosted / Free
   "llama3.2": { promptPerMillion: 0.0, completionPerMillion: 0.0 },
   "qwen2.5:7b": { promptPerMillion: 0.0, completionPerMillion: 0.0 },
@@ -58,7 +84,7 @@ export function resolveModelPricing(modelName: string): ModelPricing {
     return MODEL_PRICING_TABLE[clean]!;
   }
   const stripped = clean.replace(
-    /^(openai|gemini|anthropic|azure|bedrock|ollama|mock)\//,
+    /^(openai|gemini|anthropic|azure|bedrock|ollama|nemotron|nvidia|mock)\//,
     "",
   );
   if (MODEL_PRICING_TABLE[stripped]) {

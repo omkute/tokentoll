@@ -427,4 +427,25 @@ describe("providers adapters", () => {
     expect(bedRes.choices[0]?.message.content).toBe("Hello from Bedrock");
     expect(bedRes.usage.total_tokens).toBe(18);
   });
+
+  test("NVIDIA Nemotron adapter completes OpenAI-compatible chat requests", async () => {
+    const nemotron = createOpenAiCompatibleAdapter({
+      kind: "nemotron",
+      requireKey: true,
+    });
+    const res = await nemotron.complete(
+      {
+        model: "nvidia/llama-3.1-nemotron-70b-instruct",
+        messages: [{ role: "user", content: "hi nemotron" }],
+      },
+      {
+        apiKey: "nvapi-test",
+        baseUrl,
+        model: "nvidia/llama-3.1-nemotron-70b-instruct",
+        signal: AbortSignal.timeout(5000),
+      },
+    );
+    expect(res.choices[0]?.message.content).toBe("Hello from OpenAI");
+    expect(res.usage.total_tokens).toBe(12);
+  });
 });

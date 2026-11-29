@@ -54,6 +54,26 @@ describe("Model Pricing & Cost Calculation Engine", () => {
     expect(cost).toBe(0.0);
   });
 
+  test("resolves pricing for NVIDIA Nemotron models", () => {
+    const nemotron70b = resolveModelPricing(
+      "nvidia/llama-3.1-nemotron-70b-instruct",
+    );
+    expect(nemotron70b.promptPerMillion).toBe(0.35);
+    expect(nemotron70b.completionPerMillion).toBe(0.4);
+
+    const prefixedNemotron = resolveModelPricing(
+      "nemotron/nvidia/llama-3.1-nemotron-70b-instruct",
+    );
+    expect(prefixedNemotron.promptPerMillion).toBe(0.35);
+    expect(prefixedNemotron.completionPerMillion).toBe(0.4);
+
+    const nemotronMini = resolveModelPricing(
+      "nvidia/nemotron-mini-4b-instruct",
+    );
+    expect(nemotronMini.promptPerMillion).toBe(0.05);
+    expect(nemotronMini.completionPerMillion).toBe(0.1);
+  });
+
   test("falls back to default reasonable pricing for unknown models", () => {
     const fallback = resolveModelPricing("custom-finetuned-model-v1");
     expect(fallback.promptPerMillion).toBe(1.0);

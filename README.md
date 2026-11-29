@@ -18,6 +18,7 @@ Inspired by [Bifrost](https://github.com/maximhq/bifrost), TokenToll features a 
   - **Anthropic**: Claude 3.7 Sonnet, Claude 3.5 Sonnet, Claude 3.5 Haiku (Messages API bidirectional translation)
   - **Azure OpenAI**: Enterprise deployment-mapped routing and Azure API key headers
   - **AWS Bedrock**: AWS SigV4 signed invoke and streaming payloads
+  - **NVIDIA Nemotron**: Llama 3.1 Nemotron 70B, Nemotron 4 340B, Nemotron Mini 4B (OpenAI-compatible NIM API)
   - **Mock Provider**: Zero-cost benchmarking adapter achieving 10,000+ RPS
 
 ### 2. Multi-Tenant Enterprise RBAC & Security
@@ -29,7 +30,7 @@ Inspired by [Bifrost](https://github.com/maximhq/bifrost), TokenToll features a 
 - **Email Invite Onboarding**: SMTP email delivery with built-in Dev Outbox fallback for instant copyable onboarding links.
 - **Budget Requests**: Employees request additional token quotas; Admins review and approve with one-click limit adjustments.
 - **Enterprise Guardrails & PII Protection**: Real-time redaction of sensitive entities (Email, Phone, SSN, Credit Cards with Luhn check, API tokens), prompt injection heuristic filtering, and blocked keywords.
-- **Model Cost Calculation & Spend Tracking**: Granular USD cost estimation per request across all providers (OpenAI, Gemini, Anthropic, Bedrock, Ollama, Mock) tracked in telemetry, logs, and dashboard.
+- **Model Cost Calculation & Spend Tracking**: Granular USD cost estimation per request across all providers (OpenAI, Gemini, Anthropic, Bedrock, Nemotron, Ollama, Mock) tracked in telemetry, logs, and dashboard.
 
 ### 3. High-Throughput Reliability Engine
 
@@ -110,8 +111,8 @@ This repository includes a root [vercel.json](./vercel.json) defining two servic
 
 With runtime bindings:
 
-- `console` calls `app` via `GATEWAY_URL`
-- `app` references `console` via `CONSOLE_URL` (for email invite links)
+- `console` calls `app` via `GATEWAY_URL` (strict one-way DAG service binding)
+- `app` references `console` via `CONSOLE_URL` environment variable for onboarding invite links
 
 Deploy using the Vercel CLI:
 
@@ -121,21 +122,26 @@ vercel deploy
 
 ---
 
-## Benchmarking (10,000+ RPS)
+## Benchmarking (Pending / In Progress)
 
-Run the reproducible benchmark runner targeting the built-in Mock provider:
+TokenToll includes an integrated local benchmarking tool designed to measure gateway framework overhead, concurrency gates, in-memory caching, and circuit breaker evaluation:
 
 ```bash
+# Run local mock provider load benchmark
 bun run bench -- --requests 5000 --concurrency 100
 ```
 
-Typical performance on Apple Silicon / Modern Linux:
+Typical single-node loopback performance on Apple Silicon / Modern Linux:
 
 - **Throughput**: ~10,266 Requests / Second
 - **p95 Latency**: 21.9 ms
 - **p99 Latency**: 37.6 ms
 - **Error Rate**: 0.00%
 - **Memory Footprint**: < 25 MB Heap
+
+> [!NOTE]
+> **Comprehensive Benchmarking Roadmap (Pending / In Progress)**:
+> Automated multi-node distributed load testing (k6 / Locust harness), live upstream LLM provider latency & throughput regression tracking, and CI/CD stress pipelines are currently in progress. Detailed methodology, repeatable distributed runbooks, and cross-cloud benchmarking reports will be published in upcoming milestones.
 
 ---
 

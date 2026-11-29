@@ -1,5 +1,12 @@
 export type ProviderKind =
-  "openai" | "gemini" | "ollama" | "anthropic" | "azure" | "bedrock" | "mock";
+  | "openai"
+  | "gemini"
+  | "ollama"
+  | "anthropic"
+  | "azure"
+  | "bedrock"
+  | "nemotron"
+  | "mock";
 export type BudgetWindow = "daily" | "monthly" | "unlimited";
 
 export interface SessionUser {

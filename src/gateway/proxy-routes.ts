@@ -129,6 +129,8 @@ function defaultBaseUrl(kind: ProviderKind): string {
       return "https://your-resource.openai.azure.com";
     case "bedrock":
       return "https://bedrock-runtime.us-east-1.amazonaws.com";
+    case "nemotron":
+      return "https://integrate.api.nvidia.com/v1";
     case "mock":
       return "mock://local";
   }

@@ -36,7 +36,7 @@ async function readErrorBody(response: Response): Promise<string> {
 }
 
 export function createOpenAiCompatibleAdapter(options: {
-  readonly kind: "openai" | "ollama";
+  readonly kind: "openai" | "ollama" | "nemotron";
   readonly requireKey: boolean;
 }): ProviderAdapter {
   const { kind, requireKey } = options;

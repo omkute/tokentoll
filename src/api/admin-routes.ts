@@ -34,6 +34,7 @@ const VALID_PROVIDERS: readonly ProviderKind[] = [
   "anthropic",
   "azure",
   "bedrock",
+  "nemotron",
   "mock",
 ];
 

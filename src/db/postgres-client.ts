@@ -346,6 +346,21 @@ export class PostgresGatewayStore implements GatewayStore {
           ]),
         ],
         [
+          "prov-nemotron",
+          "nemotron",
+          "NVIDIA Nemotron",
+          null,
+          null,
+          "https://integrate.api.nvidia.com/v1",
+          false,
+          7,
+          JSON.stringify([
+            "nvidia/llama-3.1-nemotron-70b-instruct",
+            "nvidia/nemotron-4-340b-instruct",
+            "nvidia/nemotron-mini-4b-instruct",
+          ]),
+        ],
+        [
           "prov-mock",
           "mock",
           "Mock Provider (Benchmarking)",
@@ -366,6 +381,28 @@ export class PostgresGatewayStore implements GatewayStore {
         );
       }
     }
+
+    await this.pool.query(
+      `INSERT INTO provider_configs (id, provider, display_name, encrypted_api_key, key_last4, base_url, enabled, priority, models_json, updated_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+       ON CONFLICT (provider) DO NOTHING`,
+      [
+        "prov-nemotron",
+        "nemotron",
+        "NVIDIA Nemotron",
+        null,
+        null,
+        "https://integrate.api.nvidia.com/v1",
+        false,
+        7,
+        JSON.stringify([
+          "nvidia/llama-3.1-nemotron-70b-instruct",
+          "nvidia/nemotron-4-340b-instruct",
+          "nvidia/nemotron-mini-4b-instruct",
+        ]),
+        now,
+      ],
+    );
   }
 
   async close(): Promise<void> {

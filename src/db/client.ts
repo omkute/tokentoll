@@ -610,6 +610,20 @@ export class SqliteGatewayStore implements GatewayStore {
         now,
       );
       insertProvider.run(
+        "prov-nemotron",
+        "nemotron",
+        "NVIDIA Nemotron",
+        "https://integrate.api.nvidia.com/v1",
+        0,
+        7,
+        JSON.stringify([
+          "nvidia/llama-3.1-nemotron-70b-instruct",
+          "nvidia/nemotron-4-340b-instruct",
+          "nvidia/nemotron-mini-4b-instruct",
+        ]),
+        now,
+      );
+      insertProvider.run(
         "prov-mock",
         "mock",
         "Mock Provider (Benchmarking)",
@@ -617,6 +631,32 @@ export class SqliteGatewayStore implements GatewayStore {
         1,
         99,
         JSON.stringify(["mock/echo-fast"]),
+        now,
+      );
+    }
+
+    const hasNemotron = this.db
+      .query<{ count: number }, [string]>(
+        "SELECT COUNT(*) AS count FROM provider_configs WHERE provider = ?",
+      )
+      .get("nemotron");
+    if ((hasNemotron?.count ?? 0) === 0) {
+      const insertProvider = this.db.prepare(
+        `INSERT INTO provider_configs (id, provider, display_name, encrypted_api_key, key_last4, base_url, enabled, priority, models_json, updated_at)
+         VALUES (?, ?, ?, NULL, NULL, ?, ?, ?, ?, ?)`,
+      );
+      insertProvider.run(
+        "prov-nemotron",
+        "nemotron",
+        "NVIDIA Nemotron",
+        "https://integrate.api.nvidia.com/v1",
+        0,
+        7,
+        JSON.stringify([
+          "nvidia/llama-3.1-nemotron-70b-instruct",
+          "nvidia/nemotron-4-340b-instruct",
+          "nvidia/nemotron-mini-4b-instruct",
+        ]),
         now,
       );
     }

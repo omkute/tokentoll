@@ -28,6 +28,10 @@ export function createAdapterRegistry(): AdapterRegistry {
     ["anthropic", createAnthropicAdapter()],
     ["azure", createAzureOpenAiAdapter()],
     ["bedrock", createBedrockAdapter()],
+    [
+      "nemotron",
+      createOpenAiCompatibleAdapter({ kind: "nemotron", requireKey: true }),
+    ],
     ["mock", createMockAdapter()],
   ]);
 }
