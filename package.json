@@ -21,6 +21,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "bun run build && bun test",
     "bench": "bun run scripts/benchmark.ts",
+    "test:gemini": "bun run scripts/test-gemini.ts",
     "check": "bun run format:check && bun run lint && bun run typecheck && bun run test"
   },
   "dependencies": {

@@ -224,4 +224,39 @@ describe("control plane APIs & RBAC", () => {
       await ctx.app.close();
     }
   });
+
+  test("handles CORS preflight and Origin headers for browser clients", async () => {
+    const config = loadConfig({ DATABASE_PATH: ":memory:" });
+    const ctx = await createGatewayApp({ config });
+    try {
+      const preflight = await ctx.app.inject({
+        method: "OPTIONS",
+        url: "/v1/models",
+        headers: {
+          origin: "http://localhost:5173",
+          "access-control-request-method": "GET",
+          "access-control-request-headers": "authorization,content-type",
+        },
+      });
+      expect(preflight.statusCode).toBe(204);
+      expect(preflight.headers["access-control-allow-origin"]).toBe(
+        "http://localhost:5173",
+      );
+      expect(preflight.headers["access-control-allow-headers"]).toBe(
+        "authorization,content-type",
+      );
+
+      const health = await ctx.app.inject({
+        method: "GET",
+        url: "/health",
+        headers: { origin: "http://localhost:5173" },
+      });
+      expect(health.statusCode).toBe(200);
+      expect(health.headers["access-control-allow-origin"]).toBe(
+        "http://localhost:5173",
+      );
+    } finally {
+      await ctx.app.close();
+    }
+  });
 });

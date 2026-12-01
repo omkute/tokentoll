@@ -113,6 +113,41 @@ export async function createGatewayApp(options?: {
   await app.register(fastifyCookie, { secret: config.sessionSecret });
   await app.register(fastifyWebsocket);
 
+  // Allow browser/Electron OpenAI clients (e.g. Hollama) to reach the gateway
+  app.addHook("onRequest", async (request, reply) => {
+    const origin = request.headers.origin;
+    const reqHeaders = request.headers["access-control-request-headers"];
+    const allowOrigin =
+      typeof origin === "string" && origin.length > 0 ? origin : "*";
+    const allowHeaders =
+      typeof reqHeaders === "string" && reqHeaders.length > 0
+        ? reqHeaders
+        : "authorization,content-type,x-bf-vk,x-goog-api-key";
+
+    reply.header("access-control-allow-origin", allowOrigin);
+    reply.header("vary", "Origin");
+    reply.header(
+      "access-control-allow-methods",
+      "GET,POST,PUT,PATCH,DELETE,OPTIONS",
+    );
+    reply.header("access-control-allow-headers", allowHeaders);
+    reply.header(
+      "access-control-expose-headers",
+      "x-trace-id,traceparent,x-provider-used,x-cache,x-ratelimit-limit,x-ratelimit-remaining,x-ratelimit-reset",
+    );
+    if (allowOrigin !== "*") {
+      reply.header("access-control-allow-credentials", "true");
+    }
+
+    // Mirror onto raw response so hijacked SSE streams retain CORS headers
+    reply.raw.setHeader("access-control-allow-origin", allowOrigin);
+    reply.raw.setHeader("vary", "Origin");
+
+    if (request.method === "OPTIONS") {
+      return reply.code(204).send();
+    }
+  });
+
   const isPostgres = store instanceof PostgresGatewayStore;
   app.get("/health", async () => ({
     status: "ok",
